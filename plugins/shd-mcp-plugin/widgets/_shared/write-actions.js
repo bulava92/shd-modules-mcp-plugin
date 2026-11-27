@@ -4,6 +4,20 @@
   if (window.__SHD_WIDGET_WRITE_ACTIONS__) return;
   window.__SHD_WIDGET_WRITE_ACTIONS__ = true;
 
+  var trustedParentOrigins = ['https://dev-pm.shd.guru', 'https://pm.shd.guru'];
+  function resolveTrustedParentOrigin() {
+    try {
+      var origin = new URL(document.referrer).origin;
+      return trustedParentOrigins.indexOf(origin) !== -1 ? origin : '';
+    } catch (error) {
+      return '';
+    }
+  }
+  var parentOrigin = resolveTrustedParentOrigin();
+  function isTrustedParentMessage(event) {
+    return event.source === window.parent && trustedParentOrigins.indexOf(event.origin) !== -1 && event.origin === parentOrigin;
+  }
+
   var copy = {
     ru: {
       actions: 'Действия',
@@ -148,8 +162,9 @@
     if (method === 'tools/call' && openai && typeof openai.callTool === 'function') {
       return openai.callTool(params.name, params.arguments || {});
     }
+    if (!parentOrigin) return Promise.reject(new Error(t('failure')));
     var id = 'actions-' + nextRequestId++;
-    window.parent.postMessage({ jsonrpc: '2.0', id: id, method: method, params: params || {} }, '*');
+    window.parent.postMessage({ jsonrpc: '2.0', id: id, method: method, params: params || {} }, parentOrigin);
     return new Promise(function (resolve, reject) {
       var timeout = window.setTimeout(function () {
         pending.delete(id);
@@ -447,7 +462,7 @@
   window.__SHD_WIDGET_ACTIONS_UPDATE__ = update;
 
   window.addEventListener('message', function (event) {
-    if (event.source !== window.parent) return;
+    if (!isTrustedParentMessage(event)) return;
     var message = event.data;
     if (!message || message.jsonrpc !== '2.0') return;
     if (message.id !== undefined && pending.has(message.id)) {
