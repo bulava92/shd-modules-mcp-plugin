@@ -1,0 +1,10 @@
+schema_version: 1
+id: shd-modules-mcp-plugin
+title: MCP Plugin
+group: server_service
+adapter: server_service
+include_in_full: true
+requires_checked_ref: false
+retention: 3
+publish:
+  profile: server_service
