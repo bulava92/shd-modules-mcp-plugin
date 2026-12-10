@@ -33,60 +33,6 @@ class McpAccessController extends Controller
 {
     private const DIAGNOSTIC_ACTIONS = ['ping', 'server/discover', 'tools/list', 'resources/list', 'resources/templates/list', 'prompts/list'];
 
-    private const CANONICAL_MODULES = [
-        'blog',
-        'proposal',
-        'proposals',
-        'ai',
-        'airbase',
-        'system-base',
-        'files',
-        'documents',
-        'short-links',
-        'finance',
-        'crm',
-        'tasks',
-        'scheduling',
-        'inventory',
-        'organizations',
-        'notes',
-        'knowledge',
-        'discussions',
-        'services',
-        'search',
-        'telegram',
-        'agents',
-        'backups',
-        'controller-integrations',
-        'pdf-scheme-editor',
-        'scheme-editor-v2',
-        'panel-visualization',
-        'logical-schemes',
-        'notifications',
-        'realtime',
-        'transport-and-admin',
-        'projects-core',
-        'project-client-cabinet',
-        'project-edit',
-        'repository-code',
-        'auth-profile',
-        'gitea',
-        'status-page',
-        'stickers',
-        'zulip',
-        'grafana',
-        'alice',
-        'homekit',
-        'stations',
-        'voice-agent',
-        'home-app',
-        'analytics-hub',
-        'automation',
-        'calls',
-        'estimates',
-        'hr',
-    ];
-
     public function show(Request $request, McpHttpController $mcpController): JsonResponse|View
     {
         $user = $this->userWithAccess($request, 'mcp.read');
@@ -397,10 +343,7 @@ class McpAccessController extends Controller
     private function capabilities(Request $request, array $allowedModules): array
     {
         $catalog = app(NativeCatalog::class);
-        $modules = array_values(array_filter(
-            self::CANONICAL_MODULES,
-            static fn (string $module): bool => in_array($module, $allowedModules, true),
-        ));
+        $modules = app(\App\Services\Mcp\McpVisibleModulesReader::class)->visibleModules($allowedModules);
         $groups = array_fill_keys([...$modules, 'shared'], []);
         $moduleCapabilities = array_fill_keys([...$modules, 'shared'], []);
         $tools = $catalog->toolsForAccessibleModules($request);
