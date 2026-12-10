@@ -477,9 +477,10 @@ trait McpTasksAndDocumentsExecutionOperations
 
     private function mcpDocumentsOperation(string $tool, array $arguments): ?string
     {
-        if ($tool === 'shd_document_contract_workflow') {
+        if (in_array($tool, ['shd_document_contract_workflow', 'shd_bulk_document_contracts'], true)) {
             return match (strtolower(trim((string) ($arguments['action'] ?? '')))) {
                 'archive' => 'documents.manage',
+                'approve', 'reject', 'accept' => 'documents.approve',
                 'revoke-public-link' => 'documents.public_link',
                 default => 'documents.edit',
             };
@@ -492,6 +493,10 @@ trait McpTasksAndDocumentsExecutionOperations
                 'shd_revoke_document_public_link',
                 'shd_send_document',
             ],
+            'documents.publish' => [
+                'shd_issue_document_to_client',
+                'shd_revoke_document_client_issue',
+            ],
             'documents.edit' => [
                 'shd_generate_document_pdf',
                 'shd_create_document_external_link',
@@ -500,6 +505,7 @@ trait McpTasksAndDocumentsExecutionOperations
                 'shd_generate_contract_from_template',
             ],
             'documents.comment' => [
+                'shd_create_document_comment',
                 'shd_update_document_comment',
                 'shd_resolve_document_comment',
                 'shd_delete_document_comment',

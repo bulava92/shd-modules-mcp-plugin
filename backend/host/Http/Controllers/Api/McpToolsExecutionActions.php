@@ -157,6 +157,7 @@ trait McpToolsExecutionActions
             'shd_airbase_tables',
             'shd_airbase_schema',
             'shd_airbase_records',
+            'shd_airbase_view_details',
             'shd_airbase_dali_backlinks',
             'shd_airbase_dali_backlinks_record',
             'shd_airbase_download_attachment',

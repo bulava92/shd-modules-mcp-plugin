@@ -51,6 +51,7 @@ use App\Models\Scheduling\SchedulingBooking;
 use App\Models\Scheduling\SchedulingBookingLink;
 use App\Models\Tasks\Task;
 use App\Models\Tasks\TaskProject;
+use App\Models\Transcription\AudioTranscription;
 use App\Models\Users\ShdUser;
 use App\Services\Audit\SystemActivityLogService;
 use App\Services\Access\AccessDecisionService;
@@ -124,6 +125,8 @@ trait McpNotesAndFilesExecutionOperations
             'shd_download_note_attachment',
             'shd_list_note_review_comments',
             'shd_list_note_quick_notes',
+            'shd_list_note_audio_transcriptions',
+            'shd_get_note_audio_transcription',
             'shd_list_note_templates',
             'shd_get_note_template',
             'shd_get_note_external_reference',
@@ -153,6 +156,9 @@ trait McpNotesAndFilesExecutionOperations
             'shd_update_note_database_property',
             'shd_update_note_database_view',
             'shd_update_note_database_record' => 'notes.edit',
+            'shd_create_note_quick_note',
+            'shd_update_note_quick_note',
+            'shd_delete_note_quick_note',
             'shd_create_note_page',
             'shd_create_note_template',
             'shd_create_note_page_from_template',
@@ -167,6 +173,9 @@ trait McpNotesAndFilesExecutionOperations
             'shd_import_note_pages' => 'notes.edit',
             'shd_delete_note_attachment' => 'notes.edit',
             'shd_upload_note_attachment' => 'notes.edit',
+            'shd_upload_note_audio_transcription',
+            'shd_retry_note_audio_transcription' => 'notes.create',
+            'shd_delete_note_audio_transcription' => 'notes.delete',
             'shd_delete_note_database',
             'shd_delete_note_database_property',
             'shd_delete_note_database_view',
@@ -194,6 +203,18 @@ trait McpNotesAndFilesExecutionOperations
 
     private function mcpNotesSubject(string $tool, array $arguments, array $scope = []): mixed
     {
+        if (in_array($tool, ['shd_get_note_audio_transcription', 'shd_retry_note_audio_transcription', 'shd_delete_note_audio_transcription'], true)) {
+            $uuid = (string) ($arguments['request_uuid'] ?? '');
+            if (! Str::isUuid($uuid)) {
+                return null;
+            }
+            $record = AudioTranscription::withTrashed($tool === 'shd_delete_note_audio_transcription')
+                ->where('uuid', $uuid)->first();
+
+            return $record === null ? null : NoteSpace::query()
+                ->where('organization_id', (int) $record->organization_id)->find((int) $record->note_space_id);
+        }
+
         $definitions = [
             ['keys' => ['space_id', 'note_space_id', 'space'], 'model' => NoteSpace::class, 'relation' => ''],
             ['keys' => ['page_id', 'source_page_id', 'page'], 'model' => NotePage::class, 'relation' => 'space'],
@@ -265,6 +286,28 @@ trait McpNotesAndFilesExecutionOperations
 
             return null;
         }
+        // Personal Files are scoped to the authenticated user by their controllers.
+        if (in_array($tool, ['shd_list_personal_file_projects', 'shd_list_personal_files',
+            'shd_search_personal_files', 'shd_get_personal_file_metadata'], true)) {
+            $user = $this->validatedMcpUser;
+            if (! $user instanceof ShdUser || ! $this->userCanReadMcp($user, '', 'read')) {
+                return $this->jsonRpcError($payload, -32003, 'MCP Files operation access denied.', 403);
+            }
+
+            return null;
+        }
+        if (in_array($tool, ['shd_create_personal_folder', 'shd_upload_personal_file', 'shd_rename_personal_file',
+            'shd_move_personal_files', 'shd_copy_personal_file', 'shd_delete_personal_files', 'shd_restore_personal_files'], true)) {
+            $user = $this->validatedMcpUser;
+            if (! $user instanceof ShdUser || ! $this->userCanReadMcp($user, '', 'edit')) {
+                return $this->jsonRpcError($payload, -32003, 'MCP Files operation access denied.', 403);
+            }
+            if ($tool === 'shd_delete_personal_files' && ($arguments['confirm'] ?? false) !== true) {
+                return $this->jsonRpcError($payload, -32602, 'Confirmation is required.', 422);
+            }
+
+            return null;
+        }
         $operation = $this->mcpFilesOperation($tool, $arguments);
         // Root Media checks current organization and resource access in its controllers.
         $access = $this->mcpRootMediaTransportAccess($tool);
@@ -285,6 +328,11 @@ trait McpNotesAndFilesExecutionOperations
         $user = $this->validatedMcpUser;
         if (! $user instanceof ShdUser) {
             return $this->jsonRpcError($payload, -32001, 'Unable to resolve MCP user.', 401);
+        }
+
+        if ($tool === 'shd_get_file_office_link' && ($arguments['mode'] ?? 'view') === 'edit'
+            && ! $this->userCanReadMcp($user, '', 'edit')) {
+            return $this->jsonRpcError($payload, -32003, 'MCP Files operation access denied.', 403);
         }
 
         if (in_array($tool, ['shd_set_project_media_favorite', 'shd_set_project_media_album_favorite',
@@ -349,6 +397,10 @@ trait McpNotesAndFilesExecutionOperations
 
     private function mcpFilesOperation(string $tool, array $arguments): ?string
     {
+        if ($tool === 'shd_get_file_office_link') {
+            return ($arguments['mode'] ?? 'view') === 'edit' ? 'files.edit' : 'files.read';
+        }
+
         if ($tool === 'shd_create_file_action') {
             return match (strtolower(trim((string) ($arguments['action'] ?? '')))) {
                 'share-link' => 'files.share',
