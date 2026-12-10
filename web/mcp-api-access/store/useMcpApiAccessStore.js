@@ -54,6 +54,7 @@ const MODULE_TRANSLATION_KEYS = Object.freeze({
 	hr: 'Mcp_Module_Hr',
 	'logical-schemes': 'Mcp_Module_LogicalSchemes',
 	stickers: 'Mcp_Module_Stickers',
+	calls: 'Calls_Title',
 });
 
 const ENDPOINT_DESCRIPTION_KEYS = Object.freeze({
