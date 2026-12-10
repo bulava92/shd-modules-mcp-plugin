@@ -1379,12 +1379,12 @@ class McpHttpController extends Controller
             'voice-agent' => 'integrations.voice_agent',
             'projects-core' => 'project.settings',
             'controller-integrations' => match (true) {
+                str_contains($tool, 'voice_agent'), str_contains($tool, 'voice-agent') => 'integrations.voice_agent',
                 str_contains($tool, 'alice') => 'integrations.alice',
                 str_contains($tool, 'stations') => 'integrations.stations',
                 str_contains($tool, 'grafana') => 'integrations.grafana',
                 str_contains($tool, 'homekit') => 'integrations.homekit',
                 str_contains($tool, 'home_app'), str_contains($tool, 'home-app') => 'integrations.home_app',
-                str_contains($tool, 'voice_agent'), str_contains($tool, 'voice-agent') => 'integrations.voice_agent',
                 str_contains($tool, 'wb_rule') => 'integrations.controller_rules',
                 str_contains($tool, 'command') => 'integrations.controller_commands',
                 str_contains($tool, 'diagnostic'), str_contains($tool, 'health'), str_contains($tool, 'telemetry'), str_contains($tool, 'history') => 'integrations.controller_observability',
