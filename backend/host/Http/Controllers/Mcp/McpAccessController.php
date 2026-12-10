@@ -77,6 +77,7 @@ class McpAccessController extends Controller
         'home-app',
         'analytics-hub',
         'automation',
+        'calls',
         'estimates',
         'hr',
     ];
