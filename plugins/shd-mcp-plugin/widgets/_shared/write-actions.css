@@ -31,6 +31,7 @@
 .shd-widget-actions-select,
 .shd-widget-actions-input {
   width: 100%;
+  min-width: 0;
   padding: 9px 10px;
   border: 1px solid var(--shd-line-strong, var(--line, rgba(31, 41, 55, .16)));
   border-radius: var(--shd-radius-sm, 10px);

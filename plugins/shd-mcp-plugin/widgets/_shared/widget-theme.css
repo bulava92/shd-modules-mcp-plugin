@@ -110,6 +110,7 @@ textarea {
 
 button {
   color: inherit;
+  cursor: pointer;
 }
 
 .shell,
@@ -200,9 +201,7 @@ h1 {
 .toolbar input,
 .toolbar select,
 .setting input,
-.setting select,
-.shd-widget-actions-select,
-.shd-widget-actions-input {
+.setting select {
   min-width: 0;
   border: 1px solid var(--shd-line-strong);
   border-radius: var(--shd-radius-sm);
@@ -225,15 +224,9 @@ h1 {
 .toolbar input:focus,
 .toolbar select:focus,
 .setting input:focus,
-.setting select:focus,
-.shd-widget-actions-select:focus,
-.shd-widget-actions-input:focus {
+.setting select:focus {
   border-color: var(--shd-accent);
   box-shadow: 0 0 0 3px var(--shd-accent-soft);
-}
-
-button {
-  cursor: pointer;
 }
 
 button:focus-visible,
@@ -383,14 +376,11 @@ button:focus-visible,
 .visual {
   min-width: 0;
   overflow: auto;
+  padding: 0;
 }
 
 .table-wrap {
   max-height: 520px;
-}
-
-.visual {
-  padding: 0;
 }
 
 table {
