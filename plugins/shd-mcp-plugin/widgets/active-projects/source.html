@@ -1500,18 +1500,47 @@ progress::-moz-progress-bar {
       var latestToolInput = null;
       var pendingRequests = new Map();
       var nextRequestId = 1;
-      var trustedParentOrigins = ['https://dev-pm.shd.guru', 'https://pm.shd.guru'];
+      var trustedParentOrigins = ['https://dev-pm.shd.guru', 'https://pm.shd.guru', 'https://chatgpt.com', 'https://chat.openai.com', 'https://claude.ai'];
+      function isAllowedMcpHostOrigin(origin) {
+        if (!origin || origin === 'null') return false;
+        if (trustedParentOrigins.indexOf(origin) !== -1) return true;
+        try {
+          var parsed = new URL(origin);
+          if (parsed.protocol === 'https:') return true;
+          if (parsed.protocol === 'http:' && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')) return true;
+          return false;
+        } catch (error) {
+          return false;
+        }
+      }
       function resolveTrustedParentOrigin() {
         try {
           var origin = new URL(document.referrer).origin;
-          return trustedParentOrigins.indexOf(origin) !== -1 ? origin : '';
+          if (isAllowedMcpHostOrigin(origin)) return origin;
         } catch (error) {
-          return '';
+          // Fall through to ancestorOrigins / handshake discovery.
         }
+        try {
+          if (window.location && window.location.ancestorOrigins && window.location.ancestorOrigins.length > 0) {
+            var ancestor = String(window.location.ancestorOrigins[0] || '');
+            if (isAllowedMcpHostOrigin(ancestor)) return ancestor;
+          }
+        } catch (error) {
+          // Ignore unavailable ancestorOrigins.
+        }
+        return '';
       }
       var parentOrigin = resolveTrustedParentOrigin();
+      var hostInitialized = false;
       function isTrustedParentMessage(event) {
-        return event.source === window.parent && trustedParentOrigins.indexOf(event.origin) !== -1 && event.origin === parentOrigin;
+        if (!parentOrigin && event.source === window.parent && isAllowedMcpHostOrigin(event.origin)) {
+          var incoming = event.data;
+          if (incoming && incoming.jsonrpc === '2.0') {
+            parentOrigin = event.origin;
+            if (!hostInitialized) void initializeHost();
+          }
+        }
+        return event.source === window.parent && Boolean(parentOrigin) && event.origin === parentOrigin;
       }
       var mcpAppsProtocolVersion = '2026-01-26';
       var busy = false;
@@ -1570,6 +1599,8 @@ progress::-moz-progress-bar {
       }
 
       function initializeHost() {
+        if (!parentOrigin || hostInitialized) return Promise.resolve();
+        hostInitialized = true;
         return request('ui/initialize', {
           protocolVersion: mcpAppsProtocolVersion,
           appInfo: {
@@ -1582,6 +1613,7 @@ progress::-moz-progress-bar {
         }).then(function () {
           notify('ui/notifications/initialized', {});
         }).catch(function () {
+          hostInitialized = false;
           // The window.openai compatibility bridge can work without the raw postMessage handshake.
         });
       }

@@ -43,8 +43,11 @@ The expected flow is:
    `shd_render_gitea_board_widget`, `shd_render_schemes_progress_widget`,
    `shd_render_notes_tree_widget` or `shd_render_airbase_preview_widget`.
 3. The selected widget renders a register, can call the matching detail tool for
-   one selected row and exposes controlled write actions when declared by the
-   render metadata.
+   one selected row, exposes controlled write actions when declared by the
+   render metadata, and refreshes through either `window.openai.callTool` or
+   the standard MCP Apps JSON-RPC `postMessage` bridge (`ui/initialize` /
+   `tools/call` over a validated HTTPS or localhost host origin) without ever
+   calling `/api/v1/*` directly.
 4. For controller requests, use the explicit controller data→render pair:
    `shd_get_controller_source_inventory` → `shd_render_controller_devices_widget`,
    `shd_get_home_live_state` → `shd_render_controller_live_state_widget`,
