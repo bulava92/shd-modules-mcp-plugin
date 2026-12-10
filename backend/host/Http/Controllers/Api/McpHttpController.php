@@ -1027,6 +1027,7 @@ class McpHttpController extends Controller
             ['voice-agent', 'edit'] => 'voice-agent.manage',
             ['gitea', 'read'] => 'gitea.read',
             ['gitea', 'edit'] => 'gitea.manage',
+            ['calls', 'read'], ['calls', 'edit'] => 'calls.join',
             ['repository-code', 'read'] => 'repository-code.read',
             ['repository-code', 'edit'] => 'repository-code.edit',
             ['projects-core', 'read'] => 'projects-core.read',

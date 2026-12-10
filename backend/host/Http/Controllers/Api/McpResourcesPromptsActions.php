@@ -49,6 +49,11 @@ trait McpResourcesPromptsActions
     /** @return array{project:string,controller?:string,module?:string,feature?:string,tool?:string,project_id?:string,project_ids?:list<string>,project_reference_module?:string,project_required?:bool,modules?:list<string>}|null */
     private function mcpToolProjectScope(string $tool, array $arguments): ?array
     {
+        if (str_starts_with(strtolower(trim($tool)), 'shd_calls_')) {
+            // Calls owns session visibility and applies each export destination's ACL.
+            return null;
+        }
+
         $projectKeys = ['project_code', 'project'];
         $projectArgument = $this->mcpScopeArgument(
             $arguments,
@@ -922,6 +927,7 @@ trait McpResourcesPromptsActions
         }
 
         $prefixes = [
+            'shd_calls_' => 'calls',
             'shd_airbase_' => 'airbase',
             'shd_finance_' => 'finance',
             'shd_crm_' => 'crm',
