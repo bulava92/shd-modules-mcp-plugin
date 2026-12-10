@@ -1,0 +1,880 @@
+// © 2026 Mark Kats. Все права защищены. Копирование и переработка запрещены.
+
+import { computed, reactive, ref } from 'vue';
+import { createMcpApiAccessApi, createTransportError } from '../api/mcpApiAccessApi.js';
+
+export const EXTERNAL_MODULE_KEYS = Object.freeze(['gitea', 'zulip', 'grafana']);
+
+const EXTERNAL_MODULE_SET = new Set(EXTERNAL_MODULE_KEYS);
+
+const MODULE_TRANSLATION_KEYS = Object.freeze({
+	blog: 'Mcp_Module_Blog',
+	ai: 'Mcp_Module_AiUsageLimits',
+	'transport-and-admin': 'Mcp_Module_TransportAdmin',
+	'auth-profile': 'Profile',
+	organizations: 'Common_Organizations',
+	agents: 'Common_Agents',
+	backups: 'Mcp_Module_ControllerBackups',
+	'controller-integrations': 'SystemMap_ControllerIntegrations',
+	'system-base': 'Common_Shared_D5F228DF2857',
+	airbase: 'Common_AirBase',
+	discussions: 'Common_Shared_EE333BBE07EE',
+	notes: 'Common_Notes',
+	knowledge: 'Common_Shared_9EBBF732B400',
+	notifications: 'Common_Notifications',
+	tasks: 'Common_Tasks',
+	proposal: 'Proposal_Title',
+	scheduling: 'SystemMap_Scheduling',
+	finance: 'Common_Shared_C0C779E3D32E',
+	documents: 'Common_Documents',
+	'short-links': 'ShortLinks_Title',
+	inventory: 'Mcp_Module_Inventory',
+	crm: 'Common_CRM',
+	'project-edit': 'Mcp_Module_ProjectEdit',
+	'repository-code': 'Common_Shared_77B85DB45D1D',
+	'pdf-scheme-editor': 'Mcp_Module_PdfSchemeEditor',
+	'scheme-editor-v2': 'SystemMap_Schemes',
+	'status-page': 'Mcp_Module_StatusPage',
+	gitea: 'SystemMap_Gitea',
+	zulip: 'Common_Shared_846CF5E0B23D',
+	grafana: 'Common_Shared_D31DE6484761',
+	'projects-core': 'Common_Projects',
+	files: 'Section_Files',
+	services: 'Common_Shared_8BB9E8B466FC',
+	realtime: 'Mcp_Module_Realtime',
+	shared: 'Mcp_Module_Shared',
+	alice: 'Mcp_Module_Alice',
+	homekit: 'Mcp_Module_HomeKit',
+	stations: 'Mcp_Module_Stations',
+	'voice-agent': 'Mcp_Module_VoiceAgent',
+	'home-app': 'Mcp_Module_HomeApp',
+	'analytics-hub': 'Mcp_Module_AnalyticsHub',
+	automation: 'Mcp_Module_Automation',
+	estimates: 'Mcp_Module_Estimates',
+	hr: 'Mcp_Module_Hr',
+	'logical-schemes': 'Mcp_Module_LogicalSchemes',
+	stickers: 'Mcp_Module_Stickers',
+});
+
+const ENDPOINT_DESCRIPTION_KEYS = Object.freeze({
+	blog: 'Mcp_Endpoint_Description_Blog',
+	'transport-and-admin': 'Mcp_Endpoint_Description_TransportAdmin',
+	'auth-profile': 'Mcp_Endpoint_Description_AuthProfile',
+	organizations: 'Mcp_Endpoint_Description_Organizations',
+	agents: 'Mcp_Endpoint_Description_Agents',
+	'controller-integrations': 'Mcp_Endpoint_Description_ControllerIntegrations',
+	'system-base': 'Mcp_Endpoint_Description_SystemBase',
+	airbase: 'Mcp_Endpoint_Description_AirBase',
+	discussions: 'Mcp_Endpoint_Description_Discussions',
+	notes: 'Mcp_Endpoint_Description_Notes',
+	knowledge: 'Mcp_Endpoint_Description_Knowledge',
+	notifications: 'Mcp_Endpoint_Description_Notifications',
+	tasks: 'Mcp_Endpoint_Description_Tasks',
+	proposal: 'Mcp_Endpoint_Description_Proposal',
+	scheduling: 'Mcp_Endpoint_Description_Scheduling',
+	finance: 'Mcp_Endpoint_Description_Finance',
+	documents: 'Mcp_Endpoint_Description_Documents',
+	'short-links': 'Mcp_Endpoint_Description_ShortLinks',
+	inventory: 'Mcp_Endpoint_Description_Inventory',
+	crm: 'Mcp_Endpoint_Description_Crm',
+	'pdf-scheme-editor': 'Mcp_Endpoint_Description_PdfSchemeEditor',
+	'status-page': 'Mcp_Endpoint_Description_StatusPage',
+	gitea: 'Mcp_Endpoint_Description_Gitea',
+	zulip: 'Mcp_Endpoint_Description_Zulip',
+	grafana: 'Mcp_Endpoint_Description_Grafana',
+	'projects-core': 'Mcp_Endpoint_Description_ProjectsCore',
+	'project-edit': 'Mcp_Endpoint_Description_ProjectEdit',
+	'repository-code': 'Mcp_Endpoint_Description_RepositoryCode',
+	files: 'Mcp_Endpoint_Description_Files',
+	services: 'Mcp_Endpoint_Description_Services',
+	realtime: 'Mcp_Endpoint_Description_Realtime',
+	shared: 'Mcp_Endpoint_Description_Shared',
+	alice: 'Mcp_Endpoint_Description_Alice',
+	homekit: 'Mcp_Endpoint_Description_HomeKit',
+	stations: 'Mcp_Endpoint_Description_Stations',
+	'voice-agent': 'Mcp_Endpoint_Description_VoiceAgent',
+	'home-app': 'Mcp_Endpoint_Description_HomeApp',
+	'analytics-hub': 'Mcp_Endpoint_Description_AnalyticsHub',
+	automation: 'Mcp_Endpoint_Description_Automation',
+	estimates: 'Mcp_Endpoint_Description_Estimates',
+	hr: 'Mcp_Endpoint_Description_Hr',
+	'logical-schemes': 'Mcp_Endpoint_Description_LogicalSchemes',
+	stickers: 'Mcp_Endpoint_Description_Stickers',
+});
+
+function defaultTranslate(key, fallback = '') {
+	if (typeof window !== 'undefined' && typeof window.t === 'function') {
+		const translated = window.t(key);
+		if (translated && translated !== key) return translated;
+	}
+	return fallback || key;
+}
+
+function interpolate(text, variables = {}) {
+	return Object.entries(variables).reduce(
+		(acc, [key, value]) => acc.replaceAll(`{${key}}`, String(value ?? '')),
+		String(text ?? '')
+	);
+}
+
+function defaultNotify(message, type = 'info') {
+	if (!message) return;
+	if (typeof window !== 'undefined' && window.SHDCore?.notify?.show) {
+		window.SHDCore.notify.show(message, type);
+	}
+}
+
+export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
+	const t = options.t || defaultTranslate;
+	const notify = options.notify || defaultNotify;
+	const api = options.api || createMcpApiAccessApi({
+		fetchImpl: options.fetchImpl,
+		timeoutMs: options.timeoutMs,
+		t,
+		getCsrfToken: options.getCsrfToken,
+		isOnline: options.isOnline,
+	});
+
+	let activeRefreshController = null;
+
+	const mode = ref(initialBootstrap?.mode === 'api-docs' ? 'api-docs' : 'mcp-access');
+	const activeTab = ref('connection');
+	const activeCapKind = ref('tools');
+	const endpointSearch = ref('');
+	const capSearch = ref('');
+
+	const permissions = reactive({
+		mcp_read: Boolean(initialBootstrap?.permissions?.mcp_read),
+		mcp_manage: Boolean(initialBootstrap?.permissions?.mcp_manage),
+		create: Boolean(initialBootstrap?.permissions?.create ?? initialBootstrap?.permissions?.mcp_manage),
+		update: Boolean(initialBootstrap?.permissions?.update ?? initialBootstrap?.permissions?.mcp_manage),
+		revoke: Boolean(initialBootstrap?.permissions?.revoke ?? initialBootstrap?.permissions?.mcp_manage),
+		diagnostics: Boolean(initialBootstrap?.permissions?.diagnostics),
+		api_read: Boolean(initialBootstrap?.permissions?.api_read),
+	});
+
+	const urls = reactive({
+		access: initialBootstrap?.urls?.access || '/mcp/access',
+		runtime_config: initialBootstrap?.urls?.runtime_config || '/mcp/access/runtime-config',
+		logo_download: initialBootstrap?.urls?.logo_download || '/mcp/access/logo',
+		token_create: initialBootstrap?.urls?.token_create || null,
+		token_rename_template: initialBootstrap?.urls?.token_rename_template || null,
+		token_revoke_template: initialBootstrap?.urls?.token_revoke_template || null,
+		oauth_revoke_template: initialBootstrap?.urls?.oauth_revoke_template || null,
+		diagnostics: initialBootstrap?.urls?.diagnostics || null,
+		api_docs: initialBootstrap?.urls?.api_docs || null,
+		api_schema: initialBootstrap?.urls?.api_schema || null,
+		mcp_access: initialBootstrap?.urls?.mcp_access || null,
+		plugin_repo: initialBootstrap?.urls?.plugin_repo || 'https://github.com/bulava92/shd-mcp-plugin',
+	});
+
+	const apiDocs = reactive({
+		version: String(initialBootstrap?.api_docs?.version || '1.0.0'),
+		oasLabel: String(initialBootstrap?.api_docs?.oas_label || 'OAS 3.0'),
+		schemaUrl: String(initialBootstrap?.api_docs?.schema_url || urls.api_schema || '/api/docs/openapi.json'),
+		introHtml: String(initialBootstrap?.api_docs?.intro_html || ''),
+	});
+
+	const organization = reactive({
+		name: '',
+		logo_download_url: urls.logo_download,
+	});
+
+	const endpoint = ref('');
+	const selectedEndpoint = ref('');
+	const selectedEndpointKey = ref('');
+	const moduleEndpoints = ref({});
+
+	const server = reactive({
+		name: '',
+		version: '',
+		protocol: '',
+		compatible_protocols: [],
+	});
+
+	const transport = reactive({
+		type: '',
+		sessions: false,
+		sse: false,
+		protocol_header: '',
+	});
+
+	const authMethods = ref([]);
+	const oauthMeta = reactive({
+		authorization_server_metadata: '',
+		protected_resource_metadata: '',
+	});
+
+	const tokens = ref([]);
+	const oauthConnections = ref(Array.isArray(initialBootstrap?.oauth_connections) ? [...initialBootstrap.oauth_connections] : []);
+	const capabilities = reactive({
+		modules: [],
+		tools_count: 0,
+		tool_groups: {},
+		module_capabilities: {},
+		resources_count: 0,
+		resources: [],
+		prompts_count: 0,
+		prompts: [],
+	});
+	const allowlistedDiagnostics = ref([]);
+
+	const selectedDiagnosticTokenId = ref(null);
+	const diagnosticResults = ref([]);
+
+	const loading = ref(false);
+	const error = ref(null);
+	const pendingKeys = reactive(new Set());
+
+	// Strictly ephemeral in-memory dialog state.
+	// One-time token secret is kept strictly in memory and never persisted to browser storage or URL.
+	const createDialogOpen = ref(false);
+	const createdTokenSecret = ref(null);
+	const createdTokenItem = ref(null);
+	const revokeTarget = ref(null);
+
+	function applyAccessPayload(payload) {
+		if (!payload || typeof payload !== 'object') return;
+
+		if (payload.permissions && typeof payload.permissions === 'object') {
+			permissions.mcp_read = Boolean(payload.permissions.read ?? permissions.mcp_read);
+			permissions.mcp_manage = Boolean(payload.permissions.manage ?? permissions.mcp_manage);
+			permissions.create = Boolean(payload.permissions.create ?? permissions.mcp_manage);
+			permissions.update = Boolean(payload.permissions.update ?? permissions.mcp_manage);
+			permissions.revoke = Boolean(payload.permissions.revoke ?? permissions.mcp_manage);
+		}
+
+		endpoint.value = String(payload.endpoint || '');
+		if (!selectedEndpoint.value && endpoint.value) {
+			selectedEndpoint.value = endpoint.value;
+			selectedEndpointKey.value = '';
+		}
+
+		organization.name = String(payload.organization?.name || '');
+		organization.logo_download_url = String(payload.organization?.logo_download_url || urls.logo_download || '');
+
+		moduleEndpoints.value = payload.module_endpoints && typeof payload.module_endpoints === 'object'
+			? { ...payload.module_endpoints }
+			: {};
+
+		if (payload.server && typeof payload.server === 'object') {
+			server.name = String(payload.server.name || '');
+			server.version = String(payload.server.version || '');
+			server.protocol = String(payload.server.protocol || '');
+			server.compatible_protocols = Array.isArray(payload.server.compatible_protocols)
+				? [...payload.server.compatible_protocols]
+				: [];
+		}
+
+		if (payload.transport && typeof payload.transport === 'object') {
+			transport.type = String(payload.transport.type || '');
+			transport.sessions = Boolean(payload.transport.sessions);
+			transport.sse = Boolean(payload.transport.sse);
+			transport.protocol_header = String(payload.transport.protocol_header || '');
+		}
+
+		authMethods.value = Array.isArray(payload.auth_methods) ? [...payload.auth_methods] : [];
+
+		if (payload.oauth && typeof payload.oauth === 'object') {
+			oauthMeta.authorization_server_metadata = String(payload.oauth.authorization_server_metadata || '');
+			oauthMeta.protected_resource_metadata = String(payload.oauth.protected_resource_metadata || '');
+		}
+
+		tokens.value = Array.isArray(payload.tokens) ? payload.tokens.map((item) => ({ ...item })) : [];
+
+		if (payload.capabilities && typeof payload.capabilities === 'object') {
+			capabilities.modules = Array.isArray(payload.capabilities.modules) ? [...payload.capabilities.modules] : [];
+			capabilities.tools_count = Number(payload.capabilities.tools_count || 0);
+			capabilities.tool_groups = payload.capabilities.tool_groups && typeof payload.capabilities.tool_groups === 'object'
+				? { ...payload.capabilities.tool_groups }
+				: {};
+			capabilities.module_capabilities = payload.capabilities.module_capabilities && typeof payload.capabilities.module_capabilities === 'object'
+				? { ...payload.capabilities.module_capabilities }
+				: {};
+			capabilities.resources_count = Number(payload.capabilities.resources_count || 0);
+			capabilities.resources = Array.isArray(payload.capabilities.resources) ? [...payload.capabilities.resources] : [];
+			capabilities.prompts_count = Number(payload.capabilities.prompts_count || 0);
+			capabilities.prompts = Array.isArray(payload.capabilities.prompts) ? [...payload.capabilities.prompts] : [];
+		}
+
+		allowlistedDiagnostics.value = Array.isArray(payload.diagnostics)
+			? payload.diagnostics.map((action) => String(action))
+			: [];
+		permissions.diagnostics = permissions.diagnostics || allowlistedDiagnostics.value.length > 0;
+
+		if (selectedDiagnosticTokenId.value !== null) {
+			const stillActive = tokens.value.some(
+				(item) => Number(item.id) === Number(selectedDiagnosticTokenId.value) && item.status === 'active'
+			);
+			if (!stillActive) {
+				selectedDiagnosticTokenId.value = null;
+			}
+		}
+	}
+
+	if (initialBootstrap?.initial) {
+		applyAccessPayload(initialBootstrap.initial);
+	}
+	if (initialBootstrap?.catalog_error) {
+		error.value = {
+			status: 503,
+			kind: 'service_unavailable',
+			code: String(initialBootstrap.catalog_error.code || 'mcp_catalog_unavailable'),
+			message: String(initialBootstrap.catalog_error.message || t('Mcp_Catalog_Unavailable')),
+		};
+	}
+
+	function moduleLabel(moduleKey) {
+		const translationKey = MODULE_TRANSLATION_KEYS[moduleKey];
+		if (!translationKey) return String(moduleKey || '');
+		const translated = t(translationKey);
+		if (translated && (translated !== translationKey || translationKey === 'Profile')) {
+			return translated;
+		}
+		return String(moduleKey || '');
+	}
+
+	function isPending(key) {
+		return pendingKeys.has(key);
+	}
+
+	const endpointEntries = computed(() => {
+		if (!endpoint.value && Object.keys(moduleEndpoints.value).length === 0) {
+			return [];
+		}
+		const modules = Object.entries(moduleEndpoints.value).map(([moduleKey, url]) => ({
+			key: moduleKey,
+			label: moduleLabel(moduleKey),
+			url: String(url || ''),
+			external: EXTERNAL_MODULE_SET.has(moduleKey),
+		}));
+		modules.sort(
+			(left, right) =>
+				left.label.localeCompare(right.label, undefined, { sensitivity: 'base' }) ||
+				left.key.localeCompare(right.key)
+		);
+
+		const allEntries = endpoint.value
+			? [{ key: '', label: t('Mcp_Endpoint_Full', 'All modules'), url: endpoint.value, external: false }, ...modules]
+			: modules;
+
+		return allEntries.map((item) => {
+			const descKey = item.key === ''
+				? 'Mcp_Endpoint_Full_Description'
+				: (ENDPOINT_DESCRIPTION_KEYS[item.key] || 'Mcp_Endpoint_Module_Description');
+			const organizationName = organization.name.trim();
+			return {
+				...item,
+				displayName: organizationName ? `${organizationName} [${item.label}]` : item.label,
+				description: interpolate(t(descKey), { module: item.label }),
+			};
+		});
+	});
+
+	const selectedEndpointEntry = computed(() => {
+		const entries = endpointEntries.value;
+		if (!entries.length) return null;
+		return (
+			entries.find((item) => item.key === selectedEndpointKey.value) ||
+			entries.find((item) => item.url === selectedEndpoint.value) ||
+			entries[0]
+		);
+	});
+
+	const filteredEndpoints = computed(() => {
+		const query = endpointSearch.value.trim().toLowerCase();
+		const matches = (item) =>
+			!query ||
+			item.label.toLowerCase().includes(query) ||
+			item.key.toLowerCase().includes(query) ||
+			item.url.toLowerCase().includes(query);
+
+		const list = endpointEntries.value.filter(matches);
+		return {
+			full: list.filter((item) => item.key === ''),
+			internal: list.filter((item) => item.key !== '' && !item.external),
+			external: list.filter((item) => item.external),
+			total: list.length,
+		};
+	});
+
+	const clientConfigs = computed(() => {
+		const targetEndpoint = selectedEndpoint.value || endpoint.value;
+		if (!targetEndpoint) return [];
+		const placeholderToken = '<MCP_TOKEN>';
+		return [
+			{
+				id: 'codex',
+				name: 'Codex',
+				text: `[mcp_servers.shd]\nurl = "${targetEndpoint}"\nhttp_headers = { Authorization = "Bearer ${placeholderToken}" }`,
+			},
+			{
+				id: 'claude-desktop',
+				name: 'Claude Desktop',
+				text: JSON.stringify(
+					{ mcpServers: { shd: { url: targetEndpoint, headers: { Authorization: `Bearer ${placeholderToken}` } } } },
+					null,
+					2
+				),
+			},
+			{
+				id: 'cursor-cline',
+				name: 'Cursor / Cline',
+				text: JSON.stringify(
+					{ mcpServers: { shd: { url: targetEndpoint, headers: { 'X-System-Data-Token': placeholderToken } } } },
+					null,
+					2
+				),
+			},
+		];
+	});
+
+	const filteredToolGroups = computed(() => {
+		const query = capSearch.value.trim().toLowerCase();
+		const entries = Object.entries(capabilities.tool_groups || {})
+			.map(([name, tools]) => {
+				const list = Array.isArray(tools) ? tools : [];
+				if (!list.length) return null;
+				const label = moduleLabel(name);
+				if (!query) {
+					return { name, label, tools: list, total: list.length, external: EXTERNAL_MODULE_SET.has(name) };
+				}
+				if (label.toLowerCase().includes(query) || name.toLowerCase().includes(query)) {
+					return { name, label, tools: list, total: list.length, external: EXTERNAL_MODULE_SET.has(name) };
+				}
+				const matched = list.filter((tool) => String(tool).toLowerCase().includes(query));
+				if (!matched.length) return null;
+				return { name, label, tools: matched, total: list.length, external: EXTERNAL_MODULE_SET.has(name) };
+			})
+			.filter(Boolean)
+			.sort(
+				(left, right) =>
+					left.label.localeCompare(right.label, undefined, { sensitivity: 'base' }) ||
+					left.name.localeCompare(right.name)
+			);
+
+		return {
+			internal: entries.filter((item) => !item.external),
+			external: entries.filter((item) => item.external),
+			total: entries.length,
+		};
+	});
+
+	const filteredResources = computed(() => {
+		const query = capSearch.value.trim().toLowerCase();
+		const list = Array.isArray(capabilities.resources) ? capabilities.resources : [];
+		return query ? list.filter((item) => String(item).toLowerCase().includes(query)) : list;
+	});
+
+	const filteredPrompts = computed(() => {
+		const query = capSearch.value.trim().toLowerCase();
+		const list = Array.isArray(capabilities.prompts) ? capabilities.prompts : [];
+		return query ? list.filter((item) => String(item).toLowerCase().includes(query)) : list;
+	});
+
+	const activeTokens = computed(() => tokens.value.filter((item) => item.status === 'active'));
+
+	const selectedDiagnosticToken = computed(() => {
+		if (selectedDiagnosticTokenId.value === null) return null;
+		return activeTokens.value.find((item) => Number(item.id) === Number(selectedDiagnosticTokenId.value)) || null;
+	});
+
+	function setActiveTab(tab) {
+		if (!['connection', 'tokens', 'capabilities'].includes(tab)) return;
+		activeTab.value = tab;
+	}
+
+	function setActiveCapKind(kind) {
+		if (!['tools', 'resources', 'prompts'].includes(kind)) return;
+		activeCapKind.value = kind;
+	}
+
+	function selectEndpoint(entry) {
+		if (!entry || !entry.url) return;
+		selectedEndpoint.value = entry.url;
+		selectedEndpointKey.value = entry.key;
+	}
+
+	function selectDiagnosticToken(tokenId) {
+		if (tokenId === null || tokenId === '' || tokenId === undefined) {
+			selectedDiagnosticTokenId.value = null;
+			return;
+		}
+		const numericId = Number(tokenId);
+		const found = activeTokens.value.find((item) => Number(item.id) === numericId);
+		if (!found) return;
+		selectedDiagnosticTokenId.value = numericId;
+	}
+
+	function toggleDiagnosticToken(tokenId) {
+		const numericId = Number(tokenId);
+		if (selectedDiagnosticTokenId.value === numericId) {
+			selectedDiagnosticTokenId.value = null;
+			return;
+		}
+		selectDiagnosticToken(numericId);
+	}
+
+	function formatDateTime(value) {
+		if (!value) return '—';
+		if (typeof window !== 'undefined' && window.SHDCore?.time?.formatDateTime) {
+			return window.SHDCore.time.formatDateTime(value, {
+				userTimezone: window.topbarData?.userTimezone || window.SHD_USER_TIMEZONE || '',
+			});
+		}
+		return String(value);
+	}
+
+	async function copyText(text) {
+		const value = String(text ?? '');
+		if (!value) return false;
+		try {
+			if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+				await navigator.clipboard.writeText(value);
+				notify(t('Common_Copied', 'Copied'), 'success');
+				return true;
+			}
+			notify(t('Copy_Failed', 'Copy failed'), 'error');
+			return false;
+		} catch {
+			notify(t('Copy_Failed', 'Copy failed'), 'error');
+			return false;
+		}
+	}
+
+	function normalizeErrorState(err) {
+		return {
+			status: Number(err?.status || 0),
+			kind: String(err?.kind || 'error'),
+			code: String(err?.code || 'error'),
+			message: String(err?.message || t('Common_Error', 'Error')),
+		};
+	}
+
+	async function refreshAccess() {
+		if (mode.value !== 'mcp-access') return null;
+		if (activeRefreshController) {
+			activeRefreshController.abort();
+		}
+		activeRefreshController = new AbortController();
+		loading.value = true;
+		error.value = null;
+
+		try {
+			const data = await api.fetchAccess(urls.access, { signal: activeRefreshController.signal });
+			applyAccessPayload(data);
+			return data;
+		} catch (err) {
+			if (err?.aborted) return null;
+			error.value = normalizeErrorState(err);
+			notify(error.value.message, 'error');
+			return null;
+		} finally {
+			loading.value = false;
+			activeRefreshController = null;
+		}
+	}
+
+	function clearCreatedTokenSecret() {
+		createdTokenSecret.value = null;
+		createdTokenItem.value = null;
+	}
+
+	function openCreateDialog() {
+		if (!permissions.mcp_manage || !urls.token_create) return;
+		clearCreatedTokenSecret();
+		createDialogOpen.value = true;
+	}
+
+	function closeCreateDialog() {
+		createDialogOpen.value = false;
+		clearCreatedTokenSecret();
+	}
+
+	async function createToken(rawName) {
+		if (!permissions.mcp_manage || !urls.token_create) {
+			throw createTransportError({ status: 403, kind: 'forbidden', message: t('McpSurface_ReadOnlyTokensNotice') });
+		}
+		const lockKey = 'create-token';
+		if (pendingKeys.has(lockKey)) return null;
+
+		const trimmedName = String(rawName ?? '').trim();
+		pendingKeys.add(lockKey);
+		error.value = null;
+
+		try {
+			const data = await api.createToken(urls.token_create, trimmedName);
+			if (data?.item) {
+				tokens.value = [data.item, ...tokens.value];
+				if (data.item.status === 'active') {
+					selectedDiagnosticTokenId.value = Number(data.item.id);
+				}
+			}
+			// Keep one-time secret ONLY in ephemeral dialog ref; cleared immediately on dialog close/unmount.
+			createdTokenSecret.value = typeof data?.token === 'string' && data.token ? data.token : null;
+			createdTokenItem.value = data?.item || null;
+			notify(data?.message || t('Mcp_Token_Created'), 'success');
+
+			if (typeof window !== 'undefined' && data?.item) {
+				window.dispatchEvent(new CustomEvent('shd:mcp-token-created', { detail: { id: data.item.id, name: data.item.name, prefix: data.item.prefix } }));
+			}
+			return data;
+		} catch (err) {
+			const normalized = normalizeErrorState(err);
+			error.value = normalized;
+			notify(normalized.message, 'error');
+			throw err;
+		} finally {
+			pendingKeys.delete(lockKey);
+		}
+	}
+
+	async function renameToken(tokenId, rawName) {
+		if (!permissions.mcp_manage || !urls.token_rename_template) {
+			throw createTransportError({ status: 403, kind: 'forbidden', message: t('McpSurface_ReadOnlyTokensNotice') });
+		}
+		const name = String(rawName ?? '').trim();
+		if (!name) {
+			throw createTransportError({ status: 422, kind: 'validation_error', message: t('Required') });
+		}
+
+		const lockKey = `rename-token:${tokenId}`;
+		if (pendingKeys.has(lockKey)) return null;
+
+		pendingKeys.add(lockKey);
+		error.value = null;
+
+		try {
+			const data = await api.renameToken(urls.token_rename_template, tokenId, name);
+			if (data?.item) {
+				tokens.value = tokens.value.map((item) => (Number(item.id) === Number(data.item.id) ? data.item : item));
+			}
+			notify(data?.message || t('Mcp_Token_Updated'), 'success');
+			if (typeof window !== 'undefined' && data?.item) {
+				window.dispatchEvent(new CustomEvent('shd:mcp-token-renamed', { detail: { id: data.item.id, name: data.item.name } }));
+			}
+			return data;
+		} catch (err) {
+			const normalized = normalizeErrorState(err);
+			error.value = normalized;
+			notify(normalized.message, 'error');
+			throw err;
+		} finally {
+			pendingKeys.delete(lockKey);
+		}
+	}
+
+	function openRevokeDialog(target) {
+		if (!permissions.mcp_manage || !target) return;
+		revokeTarget.value = { ...target };
+	}
+
+	function closeRevokeDialog() {
+		revokeTarget.value = null;
+	}
+
+	async function confirmRevoke(explicitTarget = null) {
+		const target = explicitTarget || revokeTarget.value;
+		if (!target) return null;
+		if (!permissions.mcp_manage) {
+			throw createTransportError({ status: 403, kind: 'forbidden', message: t('McpSurface_ReadOnlyTokensNotice') });
+		}
+
+		const lockKey = target.kind === 'oauth' ? `revoke-oauth:${target.id}` : `revoke-token:${target.id}`;
+		if (pendingKeys.has(lockKey)) return null;
+
+		pendingKeys.add(lockKey);
+		error.value = null;
+
+		try {
+			if (target.kind === 'oauth') {
+				const data = await api.revokeOauthConnection(urls.oauth_revoke_template, target.id);
+				oauthConnections.value = oauthConnections.value.map((item) =>
+					item.key === target.id ? { ...item, status: 'revoked' } : item
+				);
+				notify(data?.message || t('Profile_McpOauth_Revoked'), 'success');
+				if (typeof window !== 'undefined') {
+					window.dispatchEvent(new CustomEvent('shd:mcp-oauth-revoked', { detail: { key: target.id } }));
+				}
+				revokeTarget.value = null;
+				return data;
+			}
+
+			const data = await api.revokeToken(urls.token_revoke_template, target.id);
+			if (data?.item) {
+				if (Number(selectedDiagnosticTokenId.value) === Number(data.item.id)) {
+					selectedDiagnosticTokenId.value = null;
+				}
+				tokens.value = tokens.value.map((item) => (Number(item.id) === Number(data.item.id) ? data.item : item));
+			}
+			notify(data?.message || t('Mcp_Token_Revoked'), 'success');
+			if (typeof window !== 'undefined' && data?.item) {
+				window.dispatchEvent(new CustomEvent('shd:mcp-token-revoked', { detail: { id: data.item.id } }));
+			}
+			revokeTarget.value = null;
+			return data;
+		} catch (err) {
+			const normalized = normalizeErrorState(err);
+			error.value = normalized;
+			notify(normalized.message, 'error');
+			throw err;
+		} finally {
+			pendingKeys.delete(lockKey);
+		}
+	}
+
+	async function runDiagnostic(action) {
+		const normalizedAction = String(action || '');
+		if (!allowlistedDiagnostics.value.includes(normalizedAction)) {
+			throw createTransportError({
+				status: 422,
+				kind: 'validation_error',
+				message: t('Mcp_Diagnostics_InvalidResponse'),
+			});
+		}
+		if (!urls.diagnostics) {
+			throw createTransportError({ status: 403, kind: 'forbidden', message: t('Common_Error') });
+		}
+		const token = selectedDiagnosticToken.value;
+		if (!token) {
+			const msg = t('Mcp_Diagnostics_TokenRequired');
+			notify(msg, 'warning');
+			throw createTransportError({ status: 422, kind: 'validation_error', message: msg });
+		}
+
+		const lockKey = `diagnostic:${normalizedAction}`;
+		if (pendingKeys.has(lockKey)) return null;
+
+		pendingKeys.add(lockKey);
+		error.value = null;
+
+		try {
+			const data = await api.runDiagnostic(urls.diagnostics, {
+				action: normalizedAction,
+				tokenId: Number(token.id),
+			});
+			const entry = {
+				id: `${normalizedAction}-${Date.now()}`,
+				action: normalizedAction,
+				tokenId: Number(token.id),
+				tokenName: String(token.name || ''),
+				status: String(data?.status || 'ok'),
+				duration_ms: Number(data?.duration_ms ?? 0),
+				summary: data?.summary || {},
+				error: data?.error || null,
+			};
+			diagnosticResults.value = [entry, ...diagnosticResults.value.slice(0, 9)];
+			notify(entry.error || t('Common_Done', 'Done'), entry.error ? 'error' : 'success');
+			return entry;
+		} catch (err) {
+			const normalized = normalizeErrorState(err);
+			error.value = normalized;
+			notify(normalized.message, 'error');
+			throw err;
+		} finally {
+			pendingKeys.delete(lockKey);
+		}
+	}
+
+	async function downloadLogo() {
+		const lockKey = 'download-logo';
+		if (pendingKeys.has(lockKey)) return false;
+
+		pendingKeys.add(lockKey);
+		try {
+			const blob = await api.downloadLogo(organization.logo_download_url || urls.logo_download);
+			if (typeof URL !== 'undefined' && typeof document !== 'undefined') {
+				const objectUrl = URL.createObjectURL(blob);
+				const link = document.createElement('a');
+				link.href = objectUrl;
+				link.download = 'shd-organization-logo.png';
+				document.body.append(link);
+				link.click();
+				link.remove();
+				window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+			}
+			notify(t('Mcp_Logo_Downloaded'), 'success');
+			return true;
+		} catch (err) {
+			notify(err?.message || t('Mcp_Logo_Download_Failed'), 'error');
+			return false;
+		} finally {
+			pendingKeys.delete(lockKey);
+		}
+	}
+
+	function dispose() {
+		clearCreatedTokenSecret();
+		createDialogOpen.value = false;
+		revokeTarget.value = null;
+		if (activeRefreshController) {
+			activeRefreshController.abort();
+			activeRefreshController = null;
+		}
+	}
+
+	return {
+		t,
+		notify,
+		mode,
+		activeTab,
+		activeCapKind,
+		endpointSearch,
+		capSearch,
+		permissions,
+		urls,
+		apiDocs,
+		organization,
+		endpoint,
+		selectedEndpoint,
+		selectedEndpointKey,
+		moduleEndpoints,
+		server,
+		transport,
+		authMethods,
+		oauthMeta,
+		tokens,
+		oauthConnections,
+		capabilities,
+		allowlistedDiagnostics,
+		selectedDiagnosticTokenId,
+		diagnosticResults,
+		loading,
+		error,
+		pendingKeys,
+		createDialogOpen,
+		createdTokenSecret,
+		createdTokenItem,
+		revokeTarget,
+		endpointEntries,
+		selectedEndpointEntry,
+		filteredEndpoints,
+		clientConfigs,
+		filteredToolGroups,
+		filteredResources,
+		filteredPrompts,
+		activeTokens,
+		selectedDiagnosticToken,
+		moduleLabel,
+		isPending,
+		setActiveTab,
+		setActiveCapKind,
+		selectEndpoint,
+		selectDiagnosticToken,
+		toggleDiagnosticToken,
+		formatDateTime,
+		copyText,
+		refreshAccess,
+		clearCreatedTokenSecret,
+		openCreateDialog,
+		closeCreateDialog,
+		createToken,
+		renameToken,
+		openRevokeDialog,
+		closeRevokeDialog,
+		confirmRevoke,
+		runDiagnostic,
+		downloadLogo,
+		dispose,
+	};
+}
