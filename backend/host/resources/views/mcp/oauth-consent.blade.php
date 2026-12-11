@@ -75,8 +75,8 @@
 						</dl>
 
 						<div class="auth-actions-main">
-							<button type="submit" class="btn ghost auth-action" name="approval" value="cancel">{{ e(tr('Mcp_OAuth_Cancel')) }}</button>
-							<button type="submit" class="btn auth-action" name="approval" value="approve">{{ e(tr('Common_Confirm')) }}</button>
+							<button type="submit" class="pb-btn pb-btn--ghost auth-action" name="approval" value="cancel">{{ e(tr('Mcp_OAuth_Cancel')) }}</button>
+							<button type="submit" class="pb-btn auth-action" name="approval" value="approve">{{ e(tr('Common_Confirm')) }}</button>
 						</div>
 					</div>
 				</form>
