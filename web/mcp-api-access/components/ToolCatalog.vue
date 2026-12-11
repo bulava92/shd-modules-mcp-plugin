@@ -52,7 +52,7 @@
 			</details>
 		</div>
 	</div>
-	<p v-else class="mcp-api-surface__empty">{{ store.t('Mcp_Search_Empty') }}</p>
+	<p v-else class="shd-empty-state shd-empty-state--widget">{{ store.t('Mcp_Search_Empty') }}</p>
 </template>
 
 <script setup>

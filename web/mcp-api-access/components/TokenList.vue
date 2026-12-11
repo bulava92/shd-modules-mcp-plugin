@@ -86,7 +86,7 @@
 				</article>
 			</div>
 
-			<p v-else class="mcp-api-surface__empty">{{ store.t('Mcp_Tokens_Empty') }}</p>
+			<p v-else class="shd-empty-state shd-empty-state--widget">{{ store.t('Mcp_Tokens_Empty') }}</p>
 		</ProfileCard>
 
 		<ProfileCard class="profile-card-theme">
@@ -140,7 +140,7 @@
 				</article>
 			</div>
 
-			<p v-else class="mcp-api-surface__empty">{{ store.t('McpSurface_NoOAuthConnections') }}</p>
+			<p v-else class="shd-empty-state shd-empty-state--widget">{{ store.t('McpSurface_NoOAuthConnections') }}</p>
 		</ProfileCard>
 
 		<ShdDialog
