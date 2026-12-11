@@ -6,15 +6,5 @@ adapter: server_service
 include_in_full: true
 requires_checked_ref: false
 retention: 3
-build:
-  commands:
-    - node scripts/generate-widget-artifacts.mjs
-    - node scripts/generate-widget-artifacts.mjs --check
-artifacts:
-  include_generated:
-    - plugins/shd-mcp-plugin/widgets/*/v1/index.html
-    - plugins/shd-mcp-plugin/widgets/manifest.json
-    - plugins/shd-mcp-plugin/skills/**
 publish:
   profile: server_service
-  include_generated_runtime: true
