@@ -177,13 +177,13 @@
 			</form>
 
 			<template #footer>
-				<button type="button" class="pb-btn" :disabled="isRenaming" @click="cancelRename()">
+				<button type="button" class="shd-btn" :disabled="isRenaming" @click="cancelRename()">
 					{{ store.t('Common_Cancel') }}
 				</button>
 				<button
 					type="submit"
 					form="mcpTokenRenameForm"
-					class="pb-btn primary"
+					class="shd-btn shd-btn-primary"
 					:disabled="isRenaming || !editingName.trim()"
 				>
 					{{ store.t('Common_Save') }}

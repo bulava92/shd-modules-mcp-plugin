@@ -15,10 +15,10 @@
 		<p class="mcp-api-surface__confirm-text">{{ confirmMessage }}</p>
 
 		<template #footer>
-			<button type="button" class="pb-btn" :disabled="isSubmitting" @click="closeDialog()">
+			<button type="button" class="shd-btn" :disabled="isSubmitting" @click="closeDialog()">
 				{{ store.t('Common_Cancel') }}
 			</button>
-			<button type="button" class="pb-btn pb-btn--red" :disabled="isSubmitting" @click="confirmRevoke()">
+			<button type="button" class="shd-btn shd-btn-danger" :disabled="isSubmitting" @click="confirmRevoke()">
 				{{ store.t('Common_Revoke') }}
 			</button>
 		</template>
