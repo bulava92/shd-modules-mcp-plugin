@@ -64,14 +64,14 @@
 
 		<template #footer>
 			<template v-if="store.createdTokenSecret.value">
-				<button type="button" class="pb-btn primary" @click="closeDialog()">
+				<button type="button" class="shd-btn shd-btn-primary" @click="closeDialog()">
 					{{ store.t('Common_Done') }}
 				</button>
 			</template>
 			<template v-else>
 				<button
 					type="button"
-					class="pb-btn"
+					class="shd-btn"
 					:disabled="isSubmitting"
 					@click="closeDialog()"
 				>
@@ -80,7 +80,7 @@
 				<button
 					type="submit"
 					form="mcpTokenCreateForm"
-					class="pb-btn primary"
+					class="shd-btn shd-btn-primary"
 					:disabled="isSubmitting"
 				>
 					{{ store.t('Common_Create') }}
