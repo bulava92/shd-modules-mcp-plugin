@@ -26,7 +26,7 @@
 			</div>
 			<div
 				v-else-if="schemaStatus === 'error'"
-				class="mcp-api-surface__alert mcp-api-surface__alert--danger"
+				class="shd-notice shd-notice--error shd-notice--between mcp-api-surface__alert mcp-api-surface__alert--danger"
 				role="alert"
 			>
 				<div class="mcp-api-surface__alert-copy">

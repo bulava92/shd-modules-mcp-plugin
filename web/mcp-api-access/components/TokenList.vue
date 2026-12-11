@@ -1,6 +1,6 @@
 <template>
 	<div class="mcp-api-surface__tokens-stack">
-		<div v-if="!store.permissions.mcp_manage" class="mcp-api-surface__notice" role="status">
+		<div v-if="!store.permissions.mcp_manage" class="shd-notice shd-notice--neutral shd-notice--between mcp-api-surface__notice" role="status">
 			{{ store.t('McpSurface_ReadOnlyTokensNotice') }}
 		</div>
 

@@ -15,7 +15,7 @@
 	>
 		<div class="mcp-api-surface__modal-body">
 			<template v-if="store.createdTokenSecret.value">
-				<div class="mcp-api-surface__secret-notice" role="alert">
+				<div class="shd-notice shd-notice--warning shd-notice--between mcp-api-surface__secret-notice" role="alert">
 					{{ store.t('McpSurface_OneTimeSecretNotice') }}
 				</div>
 

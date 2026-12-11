@@ -74,7 +74,7 @@
 
 			<div
 				v-if="store.error.value"
-				class="mcp-api-surface__alert"
+				class="shd-notice shd-notice--between mcp-api-surface__alert"
 				:class="alertToneClass"
 				role="alert"
 				:data-error-kind="store.error.value.kind"
@@ -211,9 +211,9 @@ const rootEl = ref(null);
 const alertToneClass = computed(() => {
 	const kind = props.store.error.value?.kind || '';
 	if (kind === 'rate_limited' || kind === 'timeout' || kind === 'offline' || kind === 'conflict') {
-		return 'mcp-api-surface__alert--warn';
+		return 'shd-notice--warning mcp-api-surface__alert--warn';
 	}
-	return 'mcp-api-surface__alert--danger';
+	return 'shd-notice--error mcp-api-surface__alert--danger';
 });
 
 function refreshSvgIcons() {
