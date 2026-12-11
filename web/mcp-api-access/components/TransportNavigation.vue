@@ -1,6 +1,6 @@
 <template>
 	<nav class="mcp-api-surface__nav" :aria-label="store.t('Mcp_Access_Title')">
-		<div class="mcp-api-surface__tabs" role="tablist" :aria-label="store.t('Mcp_Access_Title')">
+		<div class="shd-tabs mcp-api-surface__tabs" role="tablist" :aria-label="store.t('Mcp_Access_Title')">
 			<button
 				v-for="(tab, index) in tabs"
 				:id="`mcp-tab-${tab.id}`"
@@ -18,7 +18,7 @@
 				@keydown="onTabKeydown($event, index)"
 			>
 				<span>{{ tab.label }}</span>
-				<span v-if="tab.count !== null" class="mcp-api-surface__count-pill">{{ tab.count }}</span>
+				<span v-if="tab.count !== null" class="shd-badge shd-badge--neutral shd-badge--sm mcp-api-surface__count-pill">{{ tab.count }}</span>
 			</button>
 		</div>
 	</nav>

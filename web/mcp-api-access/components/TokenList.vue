@@ -30,8 +30,8 @@
 						<div class="mcp-api-surface__token-identity">
 							<strong>{{ token.name }}</strong>
 							<span
-								class="mcp-access__token-badge"
-								:class="token.status === 'revoked' ? 'mcp-access__token-badge--revoked' : 'mcp-access__token-badge--active'"
+								class="shd-badge shd-badge--sm"
+								:class="token.status === 'revoked' ? 'shd-badge--danger' : 'shd-badge--success'"
 							>
 								{{ store.t(token.status === 'revoked' ? 'Mcp_Status_Revoked' : 'Modules_Active') }}
 							</span>
@@ -107,8 +107,8 @@
 						<div class="mcp-api-surface__token-identity">
 							<strong>{{ conn.name }}</strong>
 							<span
-								class="mcp-access__token-badge"
-								:class="conn.status === 'revoked' ? 'mcp-access__token-badge--revoked' : 'mcp-access__token-badge--active'"
+								class="shd-badge shd-badge--sm"
+								:class="conn.status === 'revoked' ? 'shd-badge--danger' : 'shd-badge--success'"
 							>
 								{{ store.t(conn.status === 'revoked' ? 'Mcp_Status_Revoked' : 'Modules_Active') }}
 							</span>

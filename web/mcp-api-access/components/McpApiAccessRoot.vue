@@ -11,8 +11,8 @@
 		<template #head-title>
 			<h1 class="page-title">
 				SHD Platform API v1
-				<span class="profile-badge profile-badge--ok">{{ store.apiDocs.version }}</span>
-				<span class="profile-badge api-docs-oas-badge">{{ store.apiDocs.oasLabel }}</span>
+				<span class="shd-badge shd-badge--success shd-badge--square">{{ store.apiDocs.version }}</span>
+				<span class="shd-badge shd-badge--neutral shd-badge--square">{{ store.apiDocs.oasLabel }}</span>
 			</h1>
 		</template>
 
@@ -54,7 +54,7 @@
 		@refresh="store.refreshAccess()"
 	>
 		<template #head-title-badge>
-			<span v-if="store.server.protocol" class="profile-badge profile-badge--ok">
+			<span v-if="store.server.protocol" class="shd-badge shd-badge--success shd-badge--square">
 				{{ store.server.protocol }}
 			</span>
 		</template>
@@ -140,7 +140,7 @@
 									@click="store.setActiveCapKind('tools')"
 								>
 									<span>{{ store.t('Mcp_Tools') }}</span>
-									<span class="mcp-api-surface__count-pill">{{ store.capabilities.tools_count }}</span>
+									<span class="shd-badge shd-badge--neutral shd-badge--sm">{{ store.capabilities.tools_count }}</span>
 								</button>
 								<button
 									type="button"
@@ -151,7 +151,7 @@
 									@click="store.setActiveCapKind('resources')"
 								>
 									<span>{{ store.t('Mcp_Resources') }}</span>
-									<span class="mcp-api-surface__count-pill">{{ store.capabilities.resources_count }}</span>
+									<span class="shd-badge shd-badge--neutral shd-badge--sm">{{ store.capabilities.resources_count }}</span>
 								</button>
 								<button
 									type="button"
@@ -162,7 +162,7 @@
 									@click="store.setActiveCapKind('prompts')"
 								>
 									<span>{{ store.t('Mcp_Prompts') }}</span>
-									<span class="mcp-api-surface__count-pill">{{ store.capabilities.prompts_count }}</span>
+									<span class="shd-badge shd-badge--neutral shd-badge--sm">{{ store.capabilities.prompts_count }}</span>
 								</button>
 							</div>
 							<input
