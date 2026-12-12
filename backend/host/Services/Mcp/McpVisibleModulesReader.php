@@ -65,6 +65,7 @@ final class McpVisibleModulesReader
         'calls',
         'estimates',
         'hr',
+        'time-tracking',
     ];
 
 

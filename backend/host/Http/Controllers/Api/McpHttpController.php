@@ -914,7 +914,7 @@ class McpHttpController extends Controller
         if ($module === 'airbase') {
             return app(AirBaseAccessService::class)->canAccessTransportForUser($user, $access, $subject);
         }
-        if (in_array($module, ['tasks', 'documents', 'hr', 'estimates', 'automation'], true)) {
+        if (in_array($module, ['tasks', 'documents', 'hr', 'estimates', 'automation', 'time-tracking'], true)) {
             return $this->canAccessCanonicalMcpModule($user, $module, $access, $subject);
         }
         if ($module === 'ai') {
@@ -1137,6 +1137,18 @@ class McpHttpController extends Controller
                 'automation.rules.publish',
                 'automation.rules.approve',
                 'automation.runs.retry',
+            ],
+            ['time-tracking', 'read'] => [
+                'time-tracking.read',
+                'time-tracking.reports',
+                'tasks.read',
+            ],
+            ['time-tracking', 'edit'] => [
+                'time-tracking.edit',
+                'time-tracking.approve',
+                'time-tracking.rates',
+                'time-tracking.billing',
+                'tasks.edit',
             ],
             default => [],
         };

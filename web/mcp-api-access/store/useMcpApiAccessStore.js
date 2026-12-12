@@ -52,6 +52,7 @@ const MODULE_TRANSLATION_KEYS = Object.freeze({
 	automation: 'Mcp_Module_Automation',
 	estimates: 'Mcp_Module_Estimates',
 	hr: 'Mcp_Module_Hr',
+	'time-tracking': 'Mcp_Module_TimeTracking',
 	'logical-schemes': 'Mcp_Module_LogicalSchemes',
 	stickers: 'Mcp_Module_Stickers',
 	calls: 'Calls_Title',
@@ -99,6 +100,7 @@ const ENDPOINT_DESCRIPTION_KEYS = Object.freeze({
 	automation: 'Mcp_Endpoint_Description_Automation',
 	estimates: 'Mcp_Endpoint_Description_Estimates',
 	hr: 'Mcp_Endpoint_Description_Hr',
+	'time-tracking': 'Mcp_Endpoint_Description_TimeTracking',
 	'logical-schemes': 'Mcp_Endpoint_Description_LogicalSchemes',
 	stickers: 'Mcp_Endpoint_Description_Stickers',
 });

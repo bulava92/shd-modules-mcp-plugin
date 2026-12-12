@@ -995,7 +995,7 @@ class McpOauthController extends Controller
             static fn ($module): bool => is_string($module) && trim($module) !== ''
         )));
 
-        return $modules !== [] ? $modules : ['blog', 'proposal', 'ai', 'airbase', 'system-base', 'files', 'documents', 'short-links', 'finance', 'crm', 'tasks', 'scheduling', 'inventory', 'organizations', 'notes', 'knowledge', 'discussions', 'services', 'agents', 'backups', 'controller-integrations', 'pdf-scheme-editor', 'scheme-editor-v2', 'logical-schemes', 'notifications', 'realtime', 'transport-and-admin', 'projects-core', 'project-edit', 'repository-code', 'auth-profile', 'gitea', 'status-page', 'stickers', 'zulip', 'grafana', 'alice', 'homekit', 'stations', 'voice-agent', 'home-app', 'analytics-hub', 'automation', 'estimates', 'hr'];
+        return $modules !== [] ? $modules : ['blog', 'proposal', 'ai', 'airbase', 'system-base', 'files', 'documents', 'short-links', 'finance', 'crm', 'tasks', 'scheduling', 'inventory', 'organizations', 'notes', 'knowledge', 'discussions', 'services', 'agents', 'backups', 'controller-integrations', 'pdf-scheme-editor', 'scheme-editor-v2', 'logical-schemes', 'notifications', 'realtime', 'transport-and-admin', 'projects-core', 'project-edit', 'repository-code', 'auth-profile', 'gitea', 'status-page', 'stickers', 'zulip', 'grafana', 'alice', 'homekit', 'stations', 'voice-agent', 'home-app', 'analytics-hub', 'automation', 'estimates', 'hr', 'time-tracking'];
     }
 
     private function resourceUrl(string $module, bool $rootFormat = false): string
