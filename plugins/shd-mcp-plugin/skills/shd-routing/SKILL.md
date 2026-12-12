@@ -33,6 +33,18 @@ resource never authorizes a write.
 - AirBase Omni device actions: use shd-airbase-omni-agent; run only an exact registered action explicitly requested by the user.
 - Tasks, task projects, task status or task dates: use Tasks tools and the
   `shd-task-workflow` workflow.
+- Time tracking: use `preview_only=true` on start, stop or delete to read the
+  owner's current timer or entry without changing it. Show the
+  consequences and obtain explicit confirmation before deleting an entry,
+  discarding a timer, or switching it; pass `confirm=true` when required.
+  Pass the previewed entry revision for deletion and timer ID and status for
+  timer changes; pass both timer fields as null for a start with no timer.
+  Switching defaults to false. Pause takes an explicit target status. A changed
+  state or revision causes a conflict; refresh the preview instead of retrying
+  blindly. No receipt is available after a lost response: report the unknown
+  outcome and read the owner's current state. HR timer side effects are opt-in,
+  require the previewed timer and may be partial; report `timer_warning`
+  separately. Do not bypass a denial through Tasks or HR.
 - Project files and paths: use Files tools and the shd-project-files workflow.
 - Allowlisted project source, database or service changes: use Project Edit tools and
   shd-project-edit; keep guarded writes separate from read-only repository inspection.
