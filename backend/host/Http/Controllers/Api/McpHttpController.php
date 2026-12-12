@@ -330,6 +330,7 @@ class McpHttpController extends Controller
             fn (): ?array => $this->mcpFilesOperationError($payload),
             fn (): ?array => $this->mcpAirBaseOperationError($payload),
             fn (): ?array => $this->mcpTasksOperationError($payload, $module),
+            fn (): ?array => $this->mcpTimeTrackingOperationError($payload, $module),
             fn (): ?array => $this->mcpDocumentsOperationError($payload, $module),
             fn (): ?array => $this->mcpNotesOperationError($payload),
             fn (): ?array => $this->mcpDiscussionOperationError($payload),
@@ -1140,7 +1141,12 @@ class McpHttpController extends Controller
             ],
             ['time-tracking', 'read'] => [
                 'time-tracking.read',
+                'time-tracking.edit',
+                'time-tracking.approve',
+                'time-tracking.rates',
+                'time-tracking.billing',
                 'time-tracking.reports',
+                'hr.self',
                 'tasks.read',
             ],
             ['time-tracking', 'edit'] => [
@@ -1148,6 +1154,7 @@ class McpHttpController extends Controller
                 'time-tracking.approve',
                 'time-tracking.rates',
                 'time-tracking.billing',
+                'hr.self',
                 'tasks.edit',
             ],
             default => [],
@@ -1209,8 +1216,11 @@ class McpHttpController extends Controller
      *
      * @param array{kind?:string,value?:string} $reference
      */
-    private function mcpOrganizationTaskProjectReference(ShdUser $user, array $reference): ?bool
-    {
+    private function mcpOrganizationTaskProjectReference(
+        ShdUser $user,
+        array $reference,
+        bool $allowTimeTrackingManager = false,
+    ): ?bool {
         $value = trim((string) ($reference['value'] ?? ''));
         if ((string) ($reference['kind'] ?? '') !== 'id' || ! ctype_digit($value) || (int) $value < 1) {
             return null;
@@ -1220,10 +1230,21 @@ class McpHttpController extends Controller
             return null;
         }
         $organizationId = (int) (app(CurrentOrganizationResolver::class)->currentOrganizationId($user, request()) ?? 0);
+        if ($organizationId < 1 || (int) ($taskProject->organization_id ?? 0) !== $organizationId) {
+            return false;
+        }
+        if (app(\App\Services\Tasks\TasksAccessService::class)->canViewProjectForUser($taskProject, $user)) {
+            return true;
+        }
+        if ($allowTimeTrackingManager) {
+            foreach (['time-tracking.approve', 'time-tracking.reports', 'time-tracking.rates', 'time-tracking.billing'] as $operation) {
+                if ($this->mcpCanonicalOperationAllowed($user, $operation)) {
+                    return true;
+                }
+            }
+        }
 
-        return $organizationId > 0
-            && (int) ($taskProject->organization_id ?? 0) === $organizationId
-            && app(\App\Services\Tasks\TasksAccessService::class)->canViewProjectForUser($taskProject, $user);
+        return false;
     }
 
     private function authorizePersonalSshCredentialTarget(ShdUser $user, string $projectCode, string $tool, array $arguments): bool

@@ -185,6 +185,12 @@ trait McpTasksAndDocumentsExecutionOperations
                 'shd_start_task_timer',
                 'shd_pause_task_timer',
                 'shd_stop_task_timer',
+                'shd_start_time_tracker',
+                'shd_pause_time_tracker',
+                'shd_stop_time_tracker',
+                'shd_log_time_entry',
+                'shd_update_my_time_entry',
+                'shd_delete_my_time_entry',
                 'shd_create_task',
                 'shd_create_task_form',
                 'shd_update_task',
@@ -296,6 +302,10 @@ trait McpTasksAndDocumentsExecutionOperations
                 'shd_list_task_attachment_annotations',
                 'shd_list_task_time_entries',
                 'shd_get_task_timer',
+                'shd_get_time_tracking_state',
+                'shd_list_my_time_entries',
+                'shd_search_time_targets',
+                'shd_get_my_activity_summary',
                 'shd_get_task_workload',
                 'shd_get_task_capacity',
                 'shd_get_task_utilization',
@@ -332,6 +342,93 @@ trait McpTasksAndDocumentsExecutionOperations
         }
 
         return null;
+    }
+
+    /** @return array{status:int,body:string}|null */
+    private function mcpTimeTrackingOperationError(array $payload, string $module = ''): ?array
+    {
+        if ($this->payloadMethod($payload) !== 'tools/call') {
+            return null;
+        }
+
+        $tool = trim((string) ($payload['params']['name'] ?? ''));
+        $arguments = $payload['params']['arguments'] ?? [];
+        $arguments = is_array($arguments) ? $arguments : [];
+        $operations = $this->mcpTimeTrackingOperations($tool);
+        $isTimeTrackingTool = trim($module) === 'time-tracking'
+            || $this->mcpToolModule($tool, $arguments) === 'time-tracking';
+        if (! $isTimeTrackingTool) {
+            return null;
+        }
+        if ($operations === null) {
+            return $this->jsonRpcError($payload, -32003, 'MCP module access denied.', 403);
+        }
+
+        $user = $this->validatedMcpUser;
+        if (! $user instanceof ShdUser) {
+            return $this->jsonRpcError($payload, -32001, 'Unable to resolve MCP user.', 401);
+        }
+
+        foreach ($operations as $operation) {
+            if ($this->mcpCanonicalOperationAllowed($user, $operation)) {
+                return null;
+            }
+        }
+
+        return $this->jsonRpcError($payload, -32003, 'MCP module access denied.', 403);
+    }
+
+    /** @return list<string>|null */
+    private function mcpTimeTrackingOperations(string $tool): ?array
+    {
+        $readOps = [
+            'time-tracking.read',
+            'time-tracking.edit',
+            'time-tracking.approve',
+            'time-tracking.rates',
+            'time-tracking.billing',
+            'time-tracking.reports',
+            'tasks.read',
+        ];
+        $editOps = [
+            'time-tracking.edit',
+            'time-tracking.approve',
+            'tasks.edit',
+        ];
+
+        return match (strtolower(trim($tool))) {
+            'shd_get_time_tracking_state',
+            'shd_list_my_time_entries',
+            'shd_search_time_targets',
+            'shd_get_my_activity_summary',
+            'shd_get_my_day_time_overview',
+            'shd_get_weekly_timesheet',
+            'shd_get_time_budgets',
+            'shd_get_time_report',
+            'shd_get_live_team_timers',
+            'shd_get_estimate_time_fact',
+            'shd_get_my_activity_settings' => $readOps,
+            'shd_start_time_tracker',
+            'shd_pause_time_tracker',
+            'shd_stop_time_tracker',
+            'shd_log_time_entry',
+            'shd_update_my_time_entry',
+            'shd_delete_my_time_entry',
+            'shd_upsert_timesheet_cell',
+            'shd_submit_weekly_timesheet',
+            'shd_set_my_activity_tracking',
+            'shd_clear_my_activity' => $editOps,
+            'shd_list_team_timesheets' => ['time-tracking.approve', 'time-tracking.reports'],
+            'shd_review_weekly_timesheet' => ['time-tracking.approve'],
+            'shd_save_time_budget' => ['time-tracking.rates', 'time-tracking.approve', 'time-tracking.billing'],
+            'shd_list_time_rates',
+            'shd_save_time_rate' => ['time-tracking.rates'],
+            'shd_preview_time_billing',
+            'shd_handoff_time_billing' => ['time-tracking.billing'],
+            'shd_list_billing_handoffs' => ['time-tracking.billing', 'time-tracking.reports'],
+            'shd_hr_workday_action' => ['hr.self', 'time-tracking.read'],
+            default => null,
+        };
     }
 
     /**

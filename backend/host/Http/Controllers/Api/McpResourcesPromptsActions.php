@@ -801,6 +801,9 @@ trait McpResourcesPromptsActions
         if ($tool === 'shd_list_short_links') {
             return 'short-links';
         }
+        if ($this->mcpTimeTrackingOperations($tool) !== null) {
+            return 'time-tracking';
+        }
         if ($tool === 'shd_list_document_notifications') {
             return 'notifications';
         }
@@ -1028,6 +1031,7 @@ trait McpResourcesPromptsActions
             'scheme_editor_v2' => 'scheme-editor-v2',
             'logical_schemes' => 'logical-schemes',
             'short_links' => 'short-links',
+            'time_tracking' => 'time-tracking',
             'projects', 'project' => 'projects-core',
             'proposals' => 'proposal',
             default => strtolower(trim($module)),
@@ -1211,7 +1215,7 @@ trait McpResourcesPromptsActions
         }
 
         $projectCode = match ($module) {
-            'tasks' => TaskProject::query()->whereKey((int) $value)->value('project_code'),
+            'tasks', 'time-tracking' => TaskProject::query()->whereKey((int) $value)->value('project_code'),
             'finance' => FinanceProject::query()->whereKey((int) $value)->value('project_code'),
             default => ProjectRepo::query()->whereKey((int) $value)->value('project_code'),
         };

@@ -296,8 +296,8 @@ trait McpProjectScopeAuthorization
                 )) {
                 continue;
             }
-            $organizationTaskProject = $referenceModule === 'tasks'
-                ? $this->mcpOrganizationTaskProjectReference($user, $reference)
+            $organizationTaskProject = in_array($referenceModule, ['tasks', 'time-tracking'], true)
+                ? $this->mcpOrganizationTaskProjectReference($user, $reference, $referenceModule === 'time-tracking')
                 : null;
             if ($organizationTaskProject === true) {
                 // A standalone, company or personal task project the user can see:
