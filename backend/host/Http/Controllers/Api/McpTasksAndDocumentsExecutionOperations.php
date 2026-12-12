@@ -295,6 +295,7 @@ trait McpTasksAndDocumentsExecutionOperations
                 'shd_download_task_attachment',
                 'shd_list_task_attachment_annotations',
                 'shd_list_task_time_entries',
+                'shd_get_task_timer',
                 'shd_get_task_workload',
                 'shd_get_task_capacity',
                 'shd_get_task_utilization',
