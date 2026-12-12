@@ -344,6 +344,9 @@ class McpAccessController extends Controller
     {
         $catalog = app(NativeCatalog::class);
         $modules = app(\App\Services\Mcp\McpVisibleModulesReader::class)->visibleModules($allowedModules);
+        if (in_array('proposal', $modules, true)) {
+            $modules = array_values(array_filter($modules, static fn (string $module): bool => $module !== 'proposals'));
+        }
         $groups = array_fill_keys([...$modules, 'shared'], []);
         $moduleCapabilities = array_fill_keys([...$modules, 'shared'], []);
         $tools = $catalog->toolsForAccessibleModules($request);
