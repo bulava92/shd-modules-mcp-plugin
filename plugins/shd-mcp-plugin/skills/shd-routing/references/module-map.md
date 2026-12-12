@@ -5,6 +5,15 @@
 - ProjectBase → `shd_project_db_*`, `shd_project_base_*`.
 - AirBase → `shd_airbase_*` for records, schemas, dashboards and AI fields; registered Mac actions use the scoped Omni agent tools. Dashboard queries use the dashboard workflow rather than ordinary record queries.
 - Tasks → `shd_list_tasks`, `shd_get_task`, task mutation tools.
+- Time Tracking → `shd_get_time_tracking_state`, `shd_list_my_time_entries`,
+  `shd_start_time_tracker`, `shd_pause_time_tracker`, `shd_stop_time_tracker`,
+  and time entry tools. Use `shd_find_time_operation` to recover the owner
+  receipt with the original action and intent ID after a lost response. Preview
+  destructive timer and entry changes, and send the displayed revision and an
+  explicit confirmation. A new user intention requires a new ID. Time Tracking
+  owns these operations; HR shift actions, Tasks timers, and Finance billing
+  are separate workflows. Legacy Tasks MCP timer writes are unavailable; do not
+  retry a denied time command through another name.
 - Files → shd_list_files and file action tools.
 - Project Edit → shd_project_edit_* for allowlisted source, database and service targets.
 - Repository Code → shd_repository_code_* for read-only allowlisted source inspection.

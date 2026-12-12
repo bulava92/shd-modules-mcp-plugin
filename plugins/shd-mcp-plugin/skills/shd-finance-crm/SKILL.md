@@ -24,6 +24,12 @@ When auditing, compare document type, project/counterparty links, line items,
 currency, totals, due dates, payment state and returned validation. Never infer
 approval, payment or publication from a document's title or amount.
 
+For time billing, preview the selected entries and show exclusions, amounts and
+consequences before confirmation. Submit the exact `entry_refs` and
+`calculation_ref` with `confirm=true` and a stable `idempotency_key`. After a
+lost response retry the same request and key; do not create a new intention.
+The Finance and Time Tracking tools both support read-only `preview_only=true`.
+
 ## CRM
 
 - Find entities with `shd_list_crm` and read one with `shd_get_crm_entity`.

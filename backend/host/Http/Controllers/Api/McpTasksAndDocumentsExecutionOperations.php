@@ -91,6 +91,9 @@ trait McpTasksAndDocumentsExecutionOperations
         $tool = trim((string) ($payload['params']['name'] ?? ''));
         $arguments = $payload['params']['arguments'] ?? [];
         $arguments = is_array($arguments) ? $arguments : [];
+        if ($tool === 'shd_task_action' && in_array(($arguments['action'] ?? null), ['timer-start', 'time-entry-create'], true)) {
+            return $this->jsonRpcError($payload, -32602, 'Use the Time Tracking tools with an intent ID.', 422);
+        }
         $operation = $this->mcpTasksOperation($tool, $arguments);
         $isTasksTool = trim($module) === 'tasks'
             || $this->mcpToolModule($tool, $arguments) === 'tasks';
@@ -181,16 +184,13 @@ trait McpTasksAndDocumentsExecutionOperations
                 'shd_retry_task_automation_log',
                 'shd_request_task_approval',
                 'shd_resolve_task_approval',
-                'shd_add_task_time_entry',
-                'shd_start_task_timer',
-                'shd_pause_task_timer',
-                'shd_stop_task_timer',
                 'shd_start_time_tracker',
                 'shd_pause_time_tracker',
                 'shd_stop_time_tracker',
                 'shd_log_time_entry',
                 'shd_update_my_time_entry',
                 'shd_delete_my_time_entry',
+                'shd_find_time_operation',
                 'shd_create_task',
                 'shd_create_task_form',
                 'shd_update_task',
@@ -414,6 +414,7 @@ trait McpTasksAndDocumentsExecutionOperations
             'shd_log_time_entry',
             'shd_update_my_time_entry',
             'shd_delete_my_time_entry',
+            'shd_find_time_operation',
             'shd_upsert_timesheet_cell',
             'shd_submit_weekly_timesheet',
             'shd_set_my_activity_tracking',
