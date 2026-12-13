@@ -101,6 +101,30 @@
   color: var(--shd-danger, var(--bad, #b42318));
 }
 
+.shd-widget-actions-status-uncertain {
+  color: var(--shd-warning, #b54708);
+}
+
+.shd-widget-actions-status-success {
+  color: var(--shd-success, #067647);
+}
+
+.shd-widget-actions-receipt {
+  margin-top: var(--shd-space-2, 8px);
+  padding: 8px 10px;
+  border: 1px solid var(--shd-line-strong, var(--line, rgba(31, 41, 55, .16)));
+  border-radius: var(--shd-radius-sm, 10px);
+  background: var(--shd-bg, var(--bg, #f8fafc));
+  color: var(--shd-muted, var(--muted, #616670));
+  font-size: 11px;
+  word-break: break-word;
+}
+
+.shd-widget-actions-receipt[hidden],
+.shd-widget-actions-buttons button[hidden] {
+  display: none;
+}
+
 .shd-widget-actions-buttons {
   display: flex;
   justify-content: flex-end;

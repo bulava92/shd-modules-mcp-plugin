@@ -1,0 +1,406 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+import vm from 'node:vm';
+
+function createFakeDom({ lang = 'en', referrer = 'https://dev-pm.shd.guru/tasks' } = {}) {
+  class FakeElement {
+    constructor(tagName) {
+      this.tagName = String(tagName || 'div').toUpperCase();
+      this.children = [];
+      this.parentNode = null;
+      this.className = '';
+      this.textContent = '';
+      this.hidden = false;
+      this.disabled = false;
+      this.required = false;
+      this.type = '';
+      this.name = '';
+      this.value = '';
+      this.checked = false;
+      this.rows = 0;
+      this.placeholder = '';
+      this.id = '';
+      this.dataset = {};
+      this.attributes = new Map();
+      this.listeners = new Map();
+    }
+    setAttribute(name, value) {
+      this.attributes.set(name, String(value));
+      if (name === 'name') this.name = String(value);
+      if (name === 'id') this.id = String(value);
+    }
+    getAttribute(name) {
+      if (name === 'name' && this.name) return this.name;
+      if (name === 'id' && this.id) return this.id;
+      return this.attributes.has(name) ? this.attributes.get(name) : null;
+    }
+    append(...nodes) {
+      for (const node of nodes) {
+        if (!node) continue;
+        node.parentNode = this;
+        this.children.push(node);
+      }
+    }
+    replaceChildren(...nodes) {
+      this.children = [];
+      this.append(...nodes);
+    }
+    get lastChild() {
+      return this.children[this.children.length - 1] || null;
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, []);
+      this.listeners.get(type).push(fn);
+    }
+    dispatchEvent(event) {
+      const ev = typeof event === 'string' ? { type: event, preventDefault() {} } : event;
+      ev.target = ev.target || this;
+      ev.preventDefault = ev.preventDefault || (() => {});
+      for (const fn of this.listeners.get(ev.type) || []) {
+        fn(ev);
+      }
+    }
+    click() {
+      this.dispatchEvent({ type: 'click', preventDefault() {} });
+    }
+    contains(node) {
+      let cur = node;
+      while (cur) {
+        if (cur === this) return true;
+        cur = cur.parentNode;
+      }
+      return false;
+    }
+    querySelectorAll(selector) {
+      const results = [];
+      const walk = (el) => {
+        for (const child of el.children) {
+          if (matchesSelector(child, selector)) results.push(child);
+          walk(child);
+        }
+      };
+      walk(this);
+      return results;
+    }
+    querySelector(selector) {
+      return this.querySelectorAll(selector)[0] || null;
+    }
+  }
+
+  function matchesSelector(el, selector) {
+    if (selector === '[name]') return Boolean(el.name || el.attributes.has('name'));
+    if (selector.startsWith('.')) {
+      return el.className.split(/\s+/).includes(selector.slice(1));
+    }
+    const m = selector.match(/^([a-z]+)\[name="([^"]+)"\]$/i);
+    if (m) {
+      return el.tagName === m[1].toUpperCase() && el.name === m[2];
+    }
+    return el.tagName === selector.toUpperCase();
+  }
+
+  const body = new FakeElement('body');
+  const main = new FakeElement('main');
+  const refreshBtn = new FakeElement('button');
+  refreshBtn.id = 'refresh';
+  let refreshClicks = 0;
+  refreshBtn.addEventListener('click', () => {
+    refreshClicks += 1;
+  });
+  body.append(main, refreshBtn);
+
+  const storage = new Map();
+  const docListeners = new Map();
+  const winListeners = new Map();
+
+  const document = {
+    referrer,
+    documentElement: { lang },
+    body,
+    createElement: (tag) => new FakeElement(tag),
+    querySelector: (sel) => (sel === 'main' ? main : body.querySelector(sel)),
+    getElementById: (id) => (id === 'refresh' ? refreshBtn : null),
+    addEventListener: (type, fn) => {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+  };
+
+  const windowObj = {
+    document,
+    parent: {
+      postMessage() {},
+    },
+    setTimeout,
+    clearTimeout,
+    __SHD_WIDGET_TIMEOUT_MS__: 50,
+    sessionStorage: {
+      getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+      setItem: (k, v) => storage.set(k, String(v)),
+      removeItem: (k) => storage.delete(k),
+    },
+    addEventListener: (type, fn) => {
+      if (!winListeners.has(type)) winListeners.set(type, []);
+      winListeners.get(type).push(fn);
+    },
+  };
+
+  return {
+    window: windowObj,
+    document,
+    main,
+    getRefreshClicks: () => refreshClicks,
+  };
+}
+
+async function bootWidget({ callTool, lang = 'en' }) {
+  const source = await readFile(
+    new URL('../plugins/shd-mcp-plugin/widgets/_shared/write-actions.js', import.meta.url),
+    'utf8',
+  );
+  const env = createFakeDom({ lang });
+  env.window.openai = { callTool };
+  const context = vm.createContext({
+    window: env.window,
+    document: env.document,
+    URL,
+    Map,
+    Promise,
+    Error,
+    Number,
+    Boolean,
+    String,
+    Object,
+    Array,
+    JSON,
+    Date,
+    Math,
+    crypto: globalThis.crypto,
+    setTimeout,
+    clearTimeout,
+  });
+  vm.runInContext(source, context);
+  return {
+    ...env,
+    update: env.window.__SHD_WIDGET_ACTIONS_UPDATE__,
+    getState: env.window.__SHD_WIDGET_ACTIONS_STATE__,
+  };
+}
+
+async function flushMicrotasks() {
+  for (let i = 0; i < 8; i += 1) {
+    await Promise.resolve();
+  }
+}
+
+test('S.05/W.02: preserves original idempotency_key & version on disconnect/timeout retry, separates Find result and Create another', async () => {
+  const calls = [];
+  let mode = 'timeout';
+
+  const app = await bootWidget({
+    callTool: async (name, args) => {
+      calls.push({ name, args });
+      if (mode === 'timeout') {
+        const err = new Error('Gateway timed out');
+        err.shdOutcome = 'uncertain';
+        throw err;
+      }
+      if (mode === 'success') {
+        return {
+          structuredContent: {
+            ok: true,
+            replayed: calls.length > 1,
+            owner_receipt: {
+              owner_module: 'tasks',
+              entity_id: 901,
+              version: '2026-12-13T10:00:00Z',
+              idempotency_key: args.idempotency_key,
+              deliveries: [
+                { channel: 'telegram', recipient: 'u1', state: 'delivered' },
+                { channel: 'email', recipient: 'u2', state: 'failed' },
+              ],
+            },
+          },
+        };
+      }
+      if (mode === 'receipt_found') {
+        return {
+          structuredContent: {
+            found: true,
+            owner_receipt: {
+              owner_module: 'tasks',
+              entity_id: 901,
+              version: '2026-12-13T10:00:00Z',
+              idempotency_key: args.idempotency_key,
+            },
+          },
+        };
+      }
+      return { structuredContent: { ok: true } };
+    },
+  });
+
+  app.update({
+    data: [{ id: 10, project_id: 7, title: 'Original', updated_at: '2026-12-12T08:00:00Z' }],
+    meta: {
+      widget: {
+        id: 'tasks',
+        actions: [
+          {
+            id: 'create-task',
+            tool: 'shd_create_task',
+            label: { en: 'Create task', ru: 'Создать задачу' },
+            idempotencyKey: true,
+            receiptTool: 'shd_lookup_task_receipt',
+            fields: [
+              { name: 'project_id', label: { en: 'Project' }, type: 'number', required: true, default: 7 },
+              { name: 'title', label: { en: 'Title' }, type: 'text', required: true },
+              { name: 'expected_updated_at', label: { en: 'Version' }, type: 'text', default: '2026-12-12T08:00:00Z' },
+            ],
+          },
+        ],
+      },
+    },
+  });
+
+  const select = app.main.querySelector('.shd-widget-actions-select');
+  select.value = 'create-task';
+  select.dispatchEvent('change');
+
+  const titleInput = app.main.querySelector('input[name="title"]');
+  titleInput.value = 'Install relay';
+  titleInput.dispatchEvent('input');
+
+  // 1. First submit -> timeout/uncertain
+  const form = app.main.querySelector('.shd-widget-actions-form');
+  form.dispatchEvent({ type: 'submit', preventDefault() {} });
+  await flushMicrotasks();
+
+  assert.equal(calls.length, 1);
+  const originalKey = calls[0].args.idempotency_key;
+  assert.ok(typeof originalKey === 'string' && originalKey.startsWith('shd-widget-'));
+  assert.equal(calls[0].args.expected_updated_at, '2026-12-12T08:00:00Z');
+
+  const st1 = app.getState();
+  assert.equal(st1.intent.outcome, 'uncertain');
+  assert.equal(st1.intent.idempotencyKey, originalKey);
+  assert.equal(app.main.querySelector('.shd-widget-actions-retry').hidden, false);
+  assert.equal(app.main.querySelector('.shd-widget-actions-lookup').hidden, false);
+  assert.equal(app.main.querySelector('.shd-widget-actions-submit').hidden, true);
+  assert.equal(app.main.querySelector('.shd-widget-actions-status').getAttribute('data-shd-outcome'), 'uncertain');
+
+  // 2. Changing input while uncertain intent is open MUST NOT silently create a new key
+  titleInput.value = 'Different title';
+  titleInput.dispatchEvent('input');
+  form.dispatchEvent({ type: 'submit', preventDefault() {} });
+  await flushMicrotasks();
+  assert.equal(calls.length, 1, 'changed input during uncertain intent must not silently fire a new key');
+
+  // 3. Clicking Retry MUST send the EXACT SAME original key & original pinned arguments
+  mode = 'success';
+  app.main.querySelector('.shd-widget-actions-retry').click();
+  await flushMicrotasks();
+
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].name, 'shd_create_task');
+  assert.equal(calls[1].args.idempotency_key, originalKey, 'retry must preserve exact original idempotency_key');
+  assert.equal(calls[1].args.title, 'Install relay', 'retry must resend original pinned payload');
+  assert.equal(calls[1].args.expected_updated_at, '2026-12-12T08:00:00Z');
+
+  const st2 = app.getState();
+  assert.equal(st2.intent.outcome, 'succeeded');
+  const receiptText = app.main.querySelector('.shd-widget-actions-receipt').textContent;
+  assert.match(receiptText, /tasks/);
+  assert.match(receiptText, /901/);
+  assert.match(receiptText, /telegram\(u1\)=delivered/);
+  assert.match(receiptText, /email\(u2\)=failed/);
+
+  // 4. Create another -> fresh distinct key for a deliberate second identical command
+  app.main.querySelector('.shd-widget-actions-new').click();
+  const titleInput2 = app.main.querySelector('input[name="title"]');
+  titleInput2.value = 'Install relay';
+  titleInput2.dispatchEvent('input');
+  form.dispatchEvent({ type: 'submit', preventDefault() {} });
+  await flushMicrotasks();
+
+  assert.equal(calls.length, 3);
+  assert.notEqual(calls[2].args.idempotency_key, originalKey, 'deliberate new intent must get a fresh idempotency_key');
+
+  // 5. Timeout followed by Find result (read-only lookup without mutating!)
+  mode = 'timeout';
+  app.main.querySelector('.shd-widget-actions-new').click();
+  form.dispatchEvent({ type: 'submit', preventDefault() {} });
+  await flushMicrotasks();
+  assert.equal(calls.length, 4);
+  const thirdKey = calls[3].args.idempotency_key;
+
+  mode = 'receipt_found';
+  app.main.querySelector('.shd-widget-actions-lookup').click();
+  await flushMicrotasks();
+  assert.equal(calls.length, 5);
+  assert.equal(calls[4].name, 'shd_lookup_task_receipt', 'Find result must call read-only receiptTool, not mutate');
+  assert.equal(calls[4].args.idempotency_key, thirdKey);
+  assert.equal(app.getState().intent.outcome, 'succeeded');
+});
+
+test('S.05/W.02: distinguishes domain conflict (409) and access denial (403) while preserving draft on conflict', async () => {
+  let nextResponse = null;
+  const app = await bootWidget({
+    callTool: async () => nextResponse,
+  });
+
+  app.update({
+    data: [{ id: 55, title: 'Draft', updated_at: '2026-12-10T01:00:00Z' }],
+    meta: {
+      widget: {
+        id: 'finance',
+        actions: [
+          {
+            id: 'archive-doc',
+            tool: 'shd_finance_document_action',
+            label: { en: 'Archive' },
+            idempotencyKey: true,
+            fields: [
+              { name: 'expected_updated_at', label: { en: 'Version' }, type: 'text', default: '2026-12-10T01:00:00Z' },
+              { name: 'comment', label: { en: 'Comment' }, type: 'text' },
+            ],
+          },
+        ],
+      },
+    },
+  });
+
+  const select = app.main.querySelector('.shd-widget-actions-select');
+  select.value = 'archive-doc';
+  select.dispatchEvent('change');
+
+  const commentInput = app.main.querySelector('input[name="comment"]');
+  commentInput.value = 'Keep my draft';
+  commentInput.dispatchEvent('input');
+
+  const form = app.main.querySelector('.shd-widget-actions-form');
+
+  // Domain conflict (409)
+  nextResponse = {
+    isError: true,
+    structuredContent: { ok: false, status: 409, error: 'version_mismatch', message: 'Record changed since preview' },
+  };
+  form.dispatchEvent({ type: 'submit', preventDefault() {} });
+  await flushMicrotasks();
+
+  assert.equal(app.getState().intent.outcome, 'conflict');
+  assert.equal(app.main.querySelector('.shd-widget-actions-status').getAttribute('data-shd-outcome'), 'conflict');
+  assert.equal(app.getState().inputs.comment, 'Keep my draft', 'draft must be preserved on conflict');
+
+  // Access denial (403)
+  nextResponse = {
+    isError: true,
+    structuredContent: { ok: false, status: 403, error: 'forbidden', message: 'Access denied' },
+  };
+  form.dispatchEvent({ type: 'submit', preventDefault() {} });
+  await flushMicrotasks();
+
+  assert.equal(app.getState().intent.outcome, 'denied');
+  assert.equal(app.main.querySelector('.shd-widget-actions-status').getAttribute('data-shd-outcome'), 'denied');
+});

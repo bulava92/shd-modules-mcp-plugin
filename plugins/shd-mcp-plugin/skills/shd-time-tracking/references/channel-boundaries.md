@@ -1,12 +1,12 @@
 # Time Tracking channel boundaries (MP-04 / MP-05 / TC-15)
 
-## Supported MCP tools (29)
+## Supported MCP tools (33)
 
 | Family | MCP tools | Required capability |
 |---|---|---|
-| State, day & targets | `shd_get_time_tracking_state`, `shd_get_my_day_time_overview`, `shd_search_time_targets`, `shd_get_live_team_timers`, `shd_get_estimate_time_fact` | `time-tracking.read` (`tasks.read` for target search) |
+| State, day & targets | `shd_get_time_tracking_state`, `shd_get_my_day_time_overview`, `shd_channel_time_day`, `shd_search_time_targets`, `shd_get_live_team_timers`, `shd_get_estimate_time_fact` | `time-tracking.read` (`tasks.read` for target search) |
 | Timer lifecycle | `shd_start_time_tracker`, `shd_pause_time_tracker`, `shd_stop_time_tracker` (`discard=true` for discard) | `time-tracking.edit` |
-| Time entries | `shd_list_my_time_entries`, `shd_log_time_entry`, `shd_update_my_time_entry`, `shd_delete_my_time_entry` | `time-tracking.read` / `time-tracking.edit` |
+| Time entries, receipts & channel writes | `shd_list_my_time_entries`, `shd_log_time_entry`, `shd_update_my_time_entry`, `shd_delete_my_time_entry`, `shd_find_time_operation`, `shd_channel_time_preview`, `shd_channel_time_apply` | `time-tracking.read` / `time-tracking.edit` |
 | Weekly timesheets | `shd_get_weekly_timesheet`, `shd_upsert_timesheet_cell`, `shd_submit_weekly_timesheet`, `shd_list_team_timesheets`, `shd_review_weekly_timesheet` | `time-tracking.read` / `.edit` / `.approve` / `.reports` |
 | Budgets & rates | `shd_get_time_budgets`, `shd_save_time_budget`, `shd_list_time_rates`, `shd_save_time_rate` | `time-tracking.read` / `.rates` / `.approve` / `.billing` |
 | Reports & billing | `shd_get_time_report`, `shd_preview_time_billing`, `shd_handoff_time_billing` | `time-tracking.read` / `.reports` / `.billing` |

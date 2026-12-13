@@ -6,14 +6,14 @@
 - AirBase → `shd_airbase_*` for records, schemas, dashboards and AI fields; registered Mac actions use the scoped Omni agent tools. Dashboard queries use the dashboard workflow rather than ordinary record queries.
 - Tasks → `shd_list_tasks`, `shd_get_task`, task mutation tools (task metadata, statuses, checklists, dependencies, work reports; legacy Tasks MCP timer writes are unavailable — route personal timer and time-entry workflows to Time Tracking).
 - Time Tracking → independent domain (`time-tracking` module; prompt `shd_time_tracking_daily_reconciliation`, resource `shd://modules/time-tracking/guide`, skill `shd-time-tracking`).
-  - Supported MCP families (29 tools):
-    - State/day/targets/live: `shd_get_time_tracking_state`, `shd_get_my_day_time_overview`, `shd_search_time_targets`, `shd_get_live_team_timers`, `shd_get_estimate_time_fact`.
-    - Timer & entries: `shd_start_time_tracker`, `shd_pause_time_tracker`, `shd_stop_time_tracker` (use `discard=true` to discard), `shd_list_my_time_entries`, `shd_log_time_entry`, `shd_update_my_time_entry`, `shd_delete_my_time_entry`.
+  - Supported MCP families (33 tools):
+    - State/day/targets/live: `shd_get_time_tracking_state`, `shd_get_my_day_time_overview`, `shd_channel_time_day`, `shd_search_time_targets`, `shd_get_live_team_timers`, `shd_get_estimate_time_fact`.
+    - Timer, entries & receipt lookup: `shd_start_time_tracker`, `shd_pause_time_tracker`, `shd_stop_time_tracker` (use `discard=true` to discard), `shd_list_my_time_entries`, `shd_log_time_entry`, `shd_update_my_time_entry`, `shd_delete_my_time_entry`, `shd_find_time_operation`, `shd_channel_time_preview`, `shd_channel_time_apply`.
     - Timesheets: `shd_get_weekly_timesheet`, `shd_upsert_timesheet_cell`, `shd_submit_weekly_timesheet`, `shd_list_team_timesheets`, `shd_review_weekly_timesheet`.
     - Budgets, rates, reports & billing: `shd_get_time_budgets`, `shd_save_time_budget`, `shd_list_time_rates`, `shd_save_time_rate`, `shd_get_time_report`, `shd_preview_time_billing`, `shd_handoff_time_billing`.
     - Opt-in private activity (#747) & HR bridge: `shd_get_my_activity_settings`, `shd_set_my_activity_tracking`, `shd_get_my_activity_summary`, `shd_clear_my_activity`, `shd_hr_workday_action`.
   - Domain boundaries: Time Tracking owns timers, personal/weekly time logs, budgets, rates and draft billing handoffs. Tasks owns task entities/work reports; HR owns shifts/attendance/payroll (`shd_hr_workday_action` is opt-in and timer side effects are separate); Finance owns invoices and payments (Time Tracking only creates a draft billing handoff after preview). Do not retry a denied time command through Tasks, HR or Finance.
-  - Lost response recovery: no standalone receipt lookup MCP tool exists; report the unknown outcome and read current state via `shd_get_time_tracking_state` or `shd_list_my_time_entries` before acting again.
+  - Lost response recovery: look up the verified owner receipt with `shd_find_time_operation` using the original `action` and `intent_id` (or re-read state via `shd_get_time_tracking_state` / `shd_list_my_time_entries`) and reuse the exact same `intent_id` / `idempotency_key` if retrying — never generate a fresh key for an uncertain retry.
   - Web/API-only exclusions (do NOT propose or invent MCP tools/fields; explain the boundary and direct to the safe web/API path):
     - Delete budget (`DELETE /api/v1/time-tracking/budgets/{budget}`) → web UI `/time-tracking/budgets` or API v1.
     - Delete rate (`DELETE /api/v1/time-tracking/rates/{rate}`) → web UI `/time-tracking/rates` or API v1.

@@ -38,9 +38,11 @@ server prompt `shd_time_tracking_daily_reconciliation` for daily reconciliation.
 3. For opt-in activity tracking (#747), always show `draft_entries` from
    `shd_get_my_activity_summary` and ask for explicit confirmation before
    calling `shd_log_time_entry`.
-4. After a lost response, do not invent a receipt-lookup tool; report the
-   unknown outcome and re-read state with `shd_get_time_tracking_state` /
-   `shd_list_my_time_entries`.
+4. After a lost response, report the unknown outcome, check the verified owner
+   receipt via `shd_find_time_operation` with the original `action` and
+   `intent_id` (or re-read state with `shd_get_time_tracking_state` /
+   `shd_list_my_time_entries`), and preserve the original `intent_id` /
+   `idempotency_key` on retry rather than creating a new key.
 
 ## Web/API-only exclusions (never propose as MCP)
 

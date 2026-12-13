@@ -25,6 +25,10 @@
       selectRecord: 'Сначала выберите запись.',
       submit: 'Сохранить',
       cancel: 'Отмена',
+      retry: 'Повторить',
+      findResult: 'Найти результат',
+      createAnother: 'Создать ещё',
+      newIntent: 'Новое намерение',
       confirm: 'Подтверждаю действие',
       warning: 'Проверьте данные перед записью.',
       destructive: 'Операция может изменить или удалить данные.',
@@ -33,9 +37,24 @@
       success: 'Изменения сохранены.',
       failure: 'Не удалось сохранить изменения.',
       loading: 'Сохраняю…',
+      checkingResult: 'Проверяю результат у владельца…',
       noActions: 'Для этого виджета нет доступных действий.',
       refreshed: 'Список обновлён.',
       fieldValue: 'Значение',
+      uncertainOutcome: 'Исход операции не подтверждён (обрыв или таймаут). Ключ намерения сохранён — проверьте результат или повторите с тем же ключом.',
+      uncertainInputChanged: 'Есть незавершённое намерение с прежним ключом. Повторите его, найдите результат или явно начните новое намерение.',
+      conflictOutcome: 'Конфликт данных или версии. Черновик сохранён — обновите запись и проверьте изменения.',
+      deniedOutcome: 'Операция отклонена: недостаточно прав или доступ изменён.',
+      validationOutcome: 'Проверьте заполнение полей — команда не выполнена.',
+      resultFound: 'Подтверждённый результат найден по исходному ключу.',
+      resultNotFound: 'Подтверждённая квитанция пока не найдена. Вы можете безопасно повторить с тем же ключом.',
+      resultCheckRefreshed: 'Список обновлён. Проверьте, появилась ли запись, перед повтором с тем же ключом.',
+      receiptOwner: 'Владелец',
+      receiptResultId: 'Объект',
+      receiptVersion: 'Версия',
+      receiptKey: 'Ключ',
+      receiptDeliveries: 'Доставки',
+      requestTimeout: 'Превышено время ожидания ответа.',
     },
     en: {
       actions: 'Actions',
@@ -43,6 +62,10 @@
       selectRecord: 'Select a record first.',
       submit: 'Save',
       cancel: 'Cancel',
+      retry: 'Retry',
+      findResult: 'Find result',
+      createAnother: 'Create another',
+      newIntent: 'New intent',
       confirm: 'I confirm this action',
       warning: 'Review the values before writing.',
       destructive: 'This operation may change or remove data.',
@@ -51,11 +74,37 @@
       success: 'Changes saved.',
       failure: 'Could not save changes.',
       loading: 'Saving…',
+      checkingResult: 'Checking owner receipt…',
       noActions: 'No actions are available for this widget.',
       refreshed: 'List refreshed.',
       fieldValue: 'Value',
+      uncertainOutcome: 'Outcome is uncertain (disconnect or timeout). The intent key is preserved — find the result or retry with the same key.',
+      uncertainInputChanged: 'An uncertain intent with the previous key is still open. Retry it, find its result, or explicitly start a new intent.',
+      conflictOutcome: 'Version or domain conflict. Your draft is preserved — refresh the record and review changes.',
+      deniedOutcome: 'Action denied: permission refused or access changed.',
+      validationOutcome: 'Validation failed — no mutation was applied.',
+      resultFound: 'Confirmed result recovered for the original intent key.',
+      resultNotFound: 'No confirmed receipt found yet. You can safely retry with the same key.',
+      resultCheckRefreshed: 'List refreshed. Verify whether the change was applied before retrying with the same key.',
+      receiptOwner: 'Owner',
+      receiptResultId: 'Result',
+      receiptVersion: 'Version',
+      receiptKey: 'Key',
+      receiptDeliveries: 'Deliveries',
+      requestTimeout: 'Request timed out.',
     },
   };
+
+  var VERSION_KEYS = [
+    'expected_updated_at',
+    'updated_at',
+    'expected_revision',
+    'expected_timer_revision',
+    'expected_version_id',
+    'base_version',
+    'expected_version',
+    'version',
+  ];
 
   var state = {
     widget: {},
@@ -63,6 +112,8 @@
     selected: null,
     action: null,
     inputs: {},
+    intent: null,
+    status: { message: '', kind: '' },
     busy: false,
     lang: String(document.documentElement.lang || 'ru').toLowerCase().indexOf('ru') === 0 ? 'ru' : 'en',
   };
@@ -76,6 +127,96 @@
 
   function object(value) {
     return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+  }
+
+  function cloneValue(value) {
+    if (value === undefined || value === null || typeof value !== 'object') return value;
+    try {
+      return JSON.parse(JSON.stringify(value));
+    } catch (error) {
+      return value;
+    }
+  }
+
+  function canonicalValue(value) {
+    if (Array.isArray(value)) return value.map(canonicalValue);
+    if (!object(value)) return value;
+    var out = {};
+    Object.keys(value).sort().forEach(function (key) {
+      if (value[key] !== undefined) out[key] = canonicalValue(value[key]);
+    });
+    return out;
+  }
+
+  function fingerprintArgs(args, keyName) {
+    var copyArgs = {};
+    Object.keys(args || {}).forEach(function (key) {
+      if (key === keyName) return;
+      if (args[key] !== undefined) copyArgs[key] = args[key];
+    });
+    return JSON.stringify(canonicalValue(copyArgs));
+  }
+
+  function createIntentKey() {
+    if (typeof crypto !== 'undefined' && crypto && typeof crypto.randomUUID === 'function') {
+      return 'shd-widget-' + crypto.randomUUID();
+    }
+    return 'shd-widget-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10) + '-' + Math.random().toString(36).slice(2, 8);
+  }
+
+  function idempotencyKeyName(action) {
+    if (!action) return null;
+    if (typeof action.idempotencyArg === 'string' && action.idempotencyArg.trim()) return action.idempotencyArg.trim();
+    if (typeof action.idempotencyKey === 'string' && action.idempotencyKey.trim()) return action.idempotencyKey.trim();
+    if (action.idempotencyKey) return 'idempotency_key';
+    return null;
+  }
+
+  function extractExpectedVersion(args) {
+    if (!object(args)) return null;
+    for (var index = 0; index < VERSION_KEYS.length; index += 1) {
+      var key = VERSION_KEYS[index];
+      var val = args[key];
+      if (val !== undefined && val !== null && String(val).trim() !== '') {
+        return { field: key, value: val };
+      }
+    }
+    return null;
+  }
+
+  function storageKey(actionId) {
+    var widgetId = String((state.widget && (state.widget.id || state.widget.module || state.widget.name)) || 'default');
+    return 'shd-widget-intent:' + widgetId + ':' + String(actionId || '');
+  }
+
+  function persistIntent(intent) {
+    try {
+      if (typeof window === 'undefined' || !window.sessionStorage || !intent || !intent.actionId) return;
+      window.sessionStorage.setItem(storageKey(intent.actionId), JSON.stringify(intent));
+    } catch (error) {
+      // Ignore storage errors inside restricted iframes.
+    }
+  }
+
+  function loadPersistedIntent(actionId) {
+    try {
+      if (typeof window === 'undefined' || !window.sessionStorage || !actionId) return null;
+      var raw = window.sessionStorage.getItem(storageKey(actionId));
+      if (!raw) return null;
+      var parsed = JSON.parse(raw);
+      return object(parsed) && parsed.actionId === actionId ? parsed : null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function clearPersistedIntent(actionId) {
+    try {
+      if (typeof window === 'undefined' || !window.sessionStorage || !actionId) return;
+      window.sessionStorage.removeItem(storageKey(actionId));
+    } catch (error) {
+      // Ignore storage errors inside restricted iframes.
+    }
   }
 
   function normalize(value) {
@@ -157,28 +298,129 @@
     }) : [];
   }
 
+  function taggedError(message, outcome, code, status, payload) {
+    var err = new Error(message || t('failure'));
+    err.shdOutcome = outcome;
+    if (code) err.shdCode = String(code);
+    if (status) err.shdStatus = Number(status);
+    if (payload) err.shdPayload = payload;
+    return err;
+  }
+
+  function requestTimeoutMs() {
+    var custom = typeof window !== 'undefined' ? Number(window.__SHD_WIDGET_TIMEOUT_MS__) : NaN;
+    return Number.isFinite(custom) && custom > 0 ? custom : 15000;
+  }
+
   function request(method, params) {
     var openai = typeof window !== 'undefined' ? window.openai : undefined;
     if (method === 'tools/call' && openai && typeof openai.callTool === 'function') {
-      return openai.callTool(params.name, params.arguments || {});
+      return Promise.resolve().then(function () {
+        return openai.callTool(params.name, params.arguments || {});
+      });
     }
-    if (!parentOrigin) return Promise.reject(new Error(t('failure')));
+    if (!parentOrigin) return Promise.reject(taggedError(t('uncertainOutcome'), 'uncertain', 'parent_origin_unavailable'));
     var id = 'actions-' + nextRequestId++;
     window.parent.postMessage({ jsonrpc: '2.0', id: id, method: method, params: params || {} }, parentOrigin);
     return new Promise(function (resolve, reject) {
       var timeout = window.setTimeout(function () {
         pending.delete(id);
-        reject(new Error(t('failure')));
-      }, 15000);
+        reject(taggedError(t('requestTimeout'), 'uncertain', 'request_timeout'));
+      }, requestTimeoutMs());
       pending.set(id, { resolve: resolve, reject: reject, timeout: timeout });
     });
   }
 
+  function classifyError(error, payload) {
+    if (error && error.shdOutcome) return error.shdOutcome;
+    var p = object(payload) ? payload : (error && object(error.shdPayload) ? error.shdPayload : {});
+    var status = Number((error && error.shdStatus) || p.status || p.status_code || p.http_status || 0);
+    var code = String(
+      (error && error.shdCode)
+      || (object(p.error) ? (p.error.code || p.error.type) : '')
+      || p.error_code
+      || (typeof p.error === 'string' ? p.error : '')
+      || p.code
+      || ''
+    ).toLowerCase();
+    var msg = String((error && error.message) || p.message || '').toLowerCase();
+
+    if (
+      status === 409 || status === 412
+      || /conflict|version_mismatch|stale|target_changed|already_exists|payload_conflict|week_locked|optimistic|changed since/.test(code + ' ' + msg)
+    ) {
+      return 'conflict';
+    }
+    if (
+      status === 401 || status === 403
+      || /forbidden|unauthorized|access_denied|permission_denied|not_allowed|revoked|not available for this actor/.test(code + ' ' + msg)
+    ) {
+      return 'denied';
+    }
+    if (
+      status === 400 || status === 422
+      || /validation|invalid_argument|invalid_|required|missing_argument/.test(code + ' ' + msg)
+    ) {
+      return 'validation';
+    }
+    if (
+      status >= 500 || status === 408 || status === 0
+      || /timeout|timed out|network|disconnect|abort|uncertain|unknown|unavailable|fetch|connection|reset|eof/.test(code + ' ' + msg)
+    ) {
+      return 'uncertain';
+    }
+    return 'uncertain';
+  }
+
   function unwrap(value) {
     var payload = normalize(value);
-    if (value && value.isError) throw new Error(payload && payload.error ? text(payload.error) : t('failure'));
-    if (payload && payload.error) throw new Error(text(payload.error));
+    var isErr = Boolean((value && value.isError) || (payload && (payload.ok === false || payload.error)));
+    if (isErr) {
+      var errObj = payload && object(payload.error) ? payload.error : null;
+      var rawMessage = (errObj && errObj.message)
+        || (payload && typeof payload.message === 'string' ? payload.message : '')
+        || (payload && payload.error ? text(payload.error) : '')
+        || t('failure');
+      var code = (errObj && errObj.code) || (payload && (payload.error_code || (typeof payload.error === 'string' ? payload.error : ''))) || '';
+      var status = payload && (payload.status || payload.status_code || payload.http_status || 0);
+      var outcome = classifyError({ shdCode: code, shdStatus: status, message: rawMessage }, payload);
+      throw taggedError(rawMessage, outcome, code, status, payload);
+    }
     return payload || value;
+  }
+
+  function extractReceipt(payload, intent) {
+    if (!object(payload)) return null;
+    var r = object(payload.owner_receipt)
+      ? payload.owner_receipt
+      : (object(payload.receipt) ? payload.receipt : {});
+    var data = object(payload.data) ? payload.data : {};
+    var meta = object(payload.meta) ? payload.meta : {};
+
+    var owner = r.owner_module || r.owner || payload.owner_module || payload.owner || meta.owner_module || (intent && intent.tool) || null;
+    var resultId = r.result_id || r.entity_id || payload.result_id || data.id || data.entity_id || payload.id || null;
+    var version = r.source_version || r.version || r.revision || payload.source_version || payload.version
+      || data.version || data.revision || data.updated_at || payload.updated_at || null;
+    var rawDeliveries = Array.isArray(r.deliveries)
+      ? r.deliveries
+      : (Array.isArray(payload.deliveries) ? payload.deliveries : (Array.isArray(data.deliveries) ? data.deliveries : []));
+    var deliveries = rawDeliveries.filter(function (item) { return object(item); }).map(function (item) {
+      return {
+        channel: item.channel || 'default',
+        recipient: item.recipient || item.recipient_id || item.target || '',
+        state: item.state || item.status || 'unknown',
+      };
+    });
+    var key = r.idempotency_key || r.intent_id || (intent && intent.idempotencyKey) || null;
+    if (!owner && !resultId && !version && !deliveries.length && !key) return null;
+    return {
+      owner: owner ? String(owner) : null,
+      resultId: resultId !== null && resultId !== undefined ? String(resultId) : null,
+      version: version !== null && version !== undefined ? String(version) : null,
+      key: key ? String(key) : null,
+      replayed: Boolean(payload.replayed || meta.idempotent_replay || r.replayed),
+      deliveries: deliveries,
+    };
   }
 
   function make(tag, value, className) {
@@ -201,32 +443,90 @@
     select.setAttribute('aria-label', t('actions'));
     var form = make('form', undefined, 'shd-widget-actions-form');
     var status = make('div', '', 'shd-widget-actions-status');
+    var receipt = make('div', '', 'shd-widget-actions-receipt');
+    receipt.hidden = true;
     var buttons = make('div', undefined, 'shd-widget-actions-buttons');
     var submit = make('button', t('submit'), 'shd-widget-actions-submit');
     submit.type = 'submit';
+    var retry = make('button', t('retry'), 'shd-widget-actions-retry');
+    retry.type = 'button';
+    retry.hidden = true;
+    var lookup = make('button', t('findResult'), 'shd-widget-actions-lookup');
+    lookup.type = 'button';
+    lookup.hidden = true;
+    var newIntent = make('button', t('createAnother'), 'shd-widget-actions-new');
+    newIntent.type = 'button';
+    newIntent.hidden = true;
     var cancel = make('button', t('cancel'), 'shd-widget-actions-cancel');
     cancel.type = 'button';
-    buttons.append(submit, cancel);
-    panel.append(header, select, form, status, buttons);
+    buttons.append(submit, retry, lookup, newIntent, cancel);
+    panel.append(header, select, form, status, receipt, buttons);
     root.append(panel);
-    elements = { panel: panel, selection: header.lastChild, select: select, form: form, status: status, submit: submit, cancel: cancel };
+    elements = {
+      panel: panel,
+      selection: header.lastChild,
+      select: select,
+      form: form,
+      status: status,
+      receipt: receipt,
+      submit: submit,
+      retry: retry,
+      lookup: lookup,
+      newIntent: newIntent,
+      cancel: cancel,
+    };
     select.addEventListener('change', function () {
       var selected = actionList().find(function (action) { return action.id === select.value; });
       state.action = selected || null;
+      state.inputs = {};
+      state.status = { message: '', kind: '' };
+      state.intent = selected ? loadPersistedIntent(selected.id) : null;
+      if (state.intent && object(state.intent.draftValues)) {
+        state.inputs = cloneValue(state.intent.draftValues);
+      }
       renderForm();
     });
     cancel.addEventListener('click', function () {
       state.action = null;
+      state.inputs = {};
+      state.status = { message: '', kind: '' };
       select.value = '';
       renderForm();
     });
+    submit.addEventListener('click', function (event) {
+      if (event && typeof event.preventDefault === 'function') event.preventDefault();
+      submitAction({ mode: 'submit' });
+    });
+    retry.addEventListener('click', function () {
+      submitAction({ mode: 'retry' });
+    });
+    lookup.addEventListener('click', function () {
+      findResultAction();
+    });
+    newIntent.addEventListener('click', function () {
+      startNewIntent();
+    });
     form.addEventListener('submit', function (event) {
       event.preventDefault();
-      submitAction();
+      submitAction({ mode: 'submit' });
     });
   }
 
+  function snapshotFormDraft() {
+    var draft = {};
+    if (!elements.form) return draft;
+    Array.prototype.forEach.call(elements.form.querySelectorAll('[name]'), function (node) {
+      var name = node.getAttribute('name');
+      if (!name || name === '__confirm') return;
+      draft[name] = node.type === 'checkbox' ? Boolean(node.checked) : node.value;
+    });
+    return draft;
+  }
+
   function inputValue(fieldConfig) {
+    if (object(state.inputs) && Object.prototype.hasOwnProperty.call(state.inputs, fieldConfig.name)) {
+      return state.inputs[fieldConfig.name];
+    }
     var value = firstValue(fieldConfig.source || []);
     if (value === undefined && fieldConfig.default !== undefined) value = fieldConfig.default;
     return value;
@@ -261,13 +561,73 @@
       input.value = type === 'json' && typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value);
     }
     if (fieldConfig.required) input.required = true;
+    input.addEventListener('input', function () {
+      state.inputs[fieldConfig.name] = type === 'checkbox' ? Boolean(input.checked) : input.value;
+    });
+    input.addEventListener('change', function () {
+      state.inputs[fieldConfig.name] = type === 'checkbox' ? Boolean(input.checked) : input.value;
+    });
     return input;
+  }
+
+  function renderReceipt() {
+    if (!elements.receipt) return;
+    var intent = state.intent;
+    if (!intent || !state.action || intent.actionId !== state.action.id) {
+      elements.receipt.hidden = true;
+      elements.receipt.textContent = '';
+      return;
+    }
+    var parts = [];
+    var rec = intent.receipt;
+    if (rec && rec.owner) parts.push(t('receiptOwner') + ': ' + rec.owner);
+    if (rec && rec.resultId) parts.push(t('receiptResultId') + ': ' + rec.resultId);
+    if (rec && rec.version) parts.push(t('receiptVersion') + ': ' + rec.version);
+    else if (intent.expectedVersion) parts.push(t('receiptVersion') + ': ' + String(intent.expectedVersion.value));
+    if (intent.idempotencyKey) parts.push(t('receiptKey') + ': ' + intent.idempotencyKey);
+    if (rec && Array.isArray(rec.deliveries) && rec.deliveries.length) {
+      var deliveryText = rec.deliveries.map(function (d) {
+        return d.channel + (d.recipient ? '(' + d.recipient + ')' : '') + '=' + d.state;
+      }).join(', ');
+      parts.push(t('receiptDeliveries') + ': ' + deliveryText);
+    }
+    if (!parts.length) {
+      elements.receipt.hidden = true;
+      elements.receipt.textContent = '';
+      return;
+    }
+    elements.receipt.hidden = false;
+    elements.receipt.textContent = parts.join(' · ');
+  }
+
+  function syncButtons() {
+    if (!elements.submit) return;
+    var hasAction = Boolean(state.action);
+    var activeIntent = hasAction && state.intent && state.intent.actionId === state.action.id ? state.intent : null;
+    var isUncertain = Boolean(activeIntent && activeIntent.outcome === 'uncertain');
+    var isSucceeded = Boolean(activeIntent && activeIntent.outcome === 'succeeded');
+    var hasFinishedOrFailed = Boolean(activeIntent && activeIntent.outcome && activeIntent.outcome !== 'in_flight');
+
+    elements.submit.hidden = !hasAction || isUncertain;
+    elements.cancel.hidden = !hasAction;
+    elements.retry.hidden = !isUncertain;
+    elements.lookup.hidden = !isUncertain;
+    elements.newIntent.hidden = !hasFinishedOrFailed;
+    elements.newIntent.textContent = isSucceeded ? t('createAnother') : t('newIntent');
+
+    elements.submit.disabled = state.busy;
+    elements.retry.disabled = state.busy;
+    elements.lookup.disabled = state.busy;
+    elements.newIntent.disabled = state.busy;
+    elements.cancel.disabled = state.busy;
   }
 
   function renderForm() {
     ensurePanel();
     var actions = actionList();
-    if (state.action && !actions.some(function (action) { return action.id === state.action.id; })) state.action = null;
+    if (state.action && !actions.some(function (action) { return action.id === state.action.id; })) {
+      state.action = null;
+    }
     var selectedActionId = state.action ? state.action.id : '';
     elements.select.replaceChildren();
     var placeholder = document.createElement('option');
@@ -283,21 +643,18 @@
     elements.select.value = selectedActionId;
     elements.select.hidden = actions.length === 0;
     elements.form.replaceChildren();
-    elements.status.textContent = '';
-    elements.submit.disabled = state.busy;
+    setStatus(state.status.message, state.status.kind);
     var action = state.action;
     if (!action) {
       elements.selection.textContent = state.selected ? text(state.selected.title || state.selected.name || state.selected.id || '') : '';
-      elements.submit.hidden = true;
-      elements.cancel.hidden = true;
+      renderReceipt();
+      syncButtons();
       if (actions.length && !state.selected && actions.every(hasTargets)) {
         elements.form.append(make('div', t('selectRecord'), 'shd-widget-actions-hint'));
       }
       return;
     }
     elements.selection.textContent = state.selected ? text(state.selected.title || state.selected.name || state.selected.id || '') : '';
-    elements.submit.hidden = false;
-    elements.cancel.hidden = false;
     if (hasTargets(action) && !state.selected) elements.form.append(make('div', t('selectRecord'), 'shd-widget-actions-hint'));
     (action.fields || []).forEach(function (fieldConfig) {
       if (!fieldConfig || !fieldConfig.name || fieldConfig.generated || fieldConfig.type === 'hidden') return;
@@ -317,6 +674,8 @@
     }
     var notice = make('div', action.destructive ? t('destructive') : t('warning'), action.destructive ? 'shd-widget-actions-warning shd-widget-actions-danger' : 'shd-widget-actions-warning');
     elements.form.append(notice);
+    renderReceipt();
+    syncButtons();
   }
 
   function coerce(value, type) {
@@ -326,7 +685,7 @@
     }
     if (type === 'checkbox') return Boolean(value);
     if (type === 'json') {
-      try { return JSON.parse(value); } catch (error) { throw new Error(t('invalidJson')); }
+      try { return JSON.parse(value); } catch (error) { throw taggedError(t('invalidJson'), 'validation', 'invalid_json', 422); }
     }
     return value;
   }
@@ -340,7 +699,7 @@
     return action.target ? [action.target] : [];
   }
 
-  function collectArguments(action) {
+  function collectSemanticArguments(action) {
     var args = Object.assign({}, action.fixed || {});
     (action.context || []).forEach(function (name) {
       var value = firstValue([name]);
@@ -348,7 +707,7 @@
     });
     targetList(action).forEach(function (targetConfig) {
       var value = firstValue(targetConfig.source || targetConfig.name);
-      if (value === undefined || value === null || value === '') throw new Error(t('selectRecord'));
+      if (value === undefined || value === null || value === '') throw taggedError(t('selectRecord'), 'validation', 'select_record', 422);
       args[targetConfig.name] = coerce(value, targetConfig.type || targetType(targetConfig.name));
     });
     (action.fields || []).forEach(function (fieldConfig) {
@@ -359,40 +718,232 @@
       if (!input) return;
       var raw = fieldConfig.type === 'checkbox' ? input.checked : input.value.trim();
       if (raw === '' && !input.checked && !fieldConfig.required) return;
-      if (raw === '' && fieldConfig.required) throw new Error(t('required'));
+      if (raw === '' && fieldConfig.required) throw taggedError(t('required'), 'validation', 'required', 422);
       args[fieldConfig.name] = coerce(raw, fieldConfig.type || 'text');
     });
-    if (action.idempotencyKey) args.idempotency_key = 'shd-widget-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+    if (action.confirm) {
+      var confirmInput = elements.form.querySelector('input[name="__confirm"]');
+      if (confirmInput && !confirmInput.checked) {
+        throw taggedError(t('confirm'), 'validation', 'confirmation_required', 422);
+      }
+    }
     if (action.confirmArg) args.confirm = true;
     return args;
   }
 
-  function setStatus(message, error) {
+  function setStatus(message, kind) {
+    var normalizedKind = kind === true ? 'error' : (kind === false ? '' : String(kind || ''));
+    state.status = { message: message || '', kind: normalizedKind };
+    if (!elements.status) return;
     elements.status.textContent = message || '';
-    elements.status.className = 'shd-widget-actions-status' + (error ? ' shd-widget-actions-status-error' : '');
+    var cls = 'shd-widget-actions-status';
+    if (normalizedKind === 'error' || normalizedKind === 'denied' || normalizedKind === 'conflict' || normalizedKind === 'validation') {
+      cls += ' shd-widget-actions-status-error';
+    } else if (normalizedKind === 'uncertain') {
+      cls += ' shd-widget-actions-status-uncertain';
+    } else if (normalizedKind === 'success') {
+      cls += ' shd-widget-actions-status-success';
+    }
+    elements.status.className = cls;
+    elements.status.setAttribute('data-shd-outcome', normalizedKind || 'idle');
   }
 
-  function submitAction() {
+  function startNewIntent() {
     if (state.busy || !state.action) return;
+    clearPersistedIntent(state.action.id);
+    state.intent = null;
+    setStatus('', '');
+    renderReceipt();
+    syncButtons();
+  }
+
+  function resolveIntentForSubmit(action, mode) {
+    var keyName = idempotencyKeyName(action);
+    var active = state.intent && state.intent.actionId === action.id ? state.intent : null;
+
+    if (mode === 'retry') {
+      if (!active || active.outcome !== 'uncertain') return null;
+      return active;
+    }
+
+    var semanticArgs = collectSemanticArguments(action);
+    var draftValues = snapshotFormDraft();
+    var fingerprint = fingerprintArgs(semanticArgs, keyName);
+
+    if (active && active.outcome === 'uncertain') {
+      if (active.fingerprint === fingerprint) {
+        return active;
+      }
+      throw taggedError(t('uncertainInputChanged'), 'uncertain', 'uncertain_intent_active');
+    }
+
+    var intentKey = keyName ? createIntentKey() : null;
+    var pinnedArgs = cloneValue(semanticArgs);
+    if (keyName && intentKey) {
+      pinnedArgs[keyName] = intentKey;
+    }
+
+    return {
+      actionId: action.id,
+      tool: action.tool,
+      keyName: keyName,
+      idempotencyKey: intentKey,
+      expectedVersion: extractExpectedVersion(pinnedArgs),
+      fingerprint: fingerprint,
+      args: pinnedArgs,
+      draftValues: draftValues,
+      outcome: 'in_flight',
+      receipt: null,
+      errorCode: null,
+      errorMessage: null,
+    };
+  }
+
+  function outcomeMessage(outcome, detail) {
+    var prefix = '';
+    if (outcome === 'uncertain') prefix = t('uncertainOutcome');
+    else if (outcome === 'conflict') prefix = t('conflictOutcome');
+    else if (outcome === 'denied') prefix = t('deniedOutcome');
+    else if (outcome === 'validation') prefix = t('validationOutcome');
+    else prefix = t('failure');
+    if (detail && detail !== prefix && detail !== t('failure') && detail !== t('requestTimeout')) {
+      return prefix + ' (' + detail + ')';
+    }
+    return prefix;
+  }
+
+  function submitAction(options) {
+    if (state.busy || !state.action) return;
+    var mode = (options && options.mode) || 'submit';
     var action = state.action;
-    var args;
-    try { args = collectArguments(action); } catch (error) { setStatus(error.message || t('failure'), true); return; }
+    var intent;
+    try {
+      intent = resolveIntentForSubmit(action, mode);
+    } catch (error) {
+      var errKind = (error && error.shdOutcome) || 'validation';
+      setStatus(error && error.message ? error.message : t('failure'), errKind);
+      syncButtons();
+      return;
+    }
+    if (!intent) return;
+
+    intent.outcome = 'in_flight';
+    intent.errorCode = null;
+    intent.errorMessage = null;
+    state.intent = intent;
+    persistIntent(intent);
+
     state.busy = true;
-    elements.submit.disabled = true;
-    elements.cancel.disabled = true;
-    setStatus(t('loading'), false);
-    request('tools/call', { name: action.tool, arguments: args }).then(function (result) {
-      unwrap(result);
-      setStatus(t('success'), false);
+    syncButtons();
+    setStatus(t('loading'), '');
+    renderReceipt();
+
+    request('tools/call', { name: intent.tool, arguments: cloneValue(intent.args) }).then(function (result) {
+      var payload = unwrap(result);
+      intent.outcome = 'succeeded';
+      intent.receipt = extractReceipt(payload, intent);
+      clearPersistedIntent(action.id);
+      setStatus(t('success'), 'success');
+      renderReceipt();
       var refresh = document.getElementById('refresh');
       if (refresh && typeof refresh.click === 'function') window.setTimeout(function () { refresh.click(); }, 250);
     }).catch(function (error) {
-      setStatus(error && error.message ? error.message : t('failure'), true);
+      var outcome = classifyError(error, error && error.shdPayload);
+      intent.outcome = outcome;
+      intent.errorCode = (error && error.shdCode) || outcome;
+      intent.errorMessage = (error && error.message) || t('failure');
+      if (outcome === 'uncertain') {
+        persistIntent(intent);
+      } else {
+        clearPersistedIntent(action.id);
+      }
+      setStatus(outcomeMessage(outcome, error && error.message), outcome);
+      renderReceipt();
     }).finally(function () {
       state.busy = false;
-      elements.submit.disabled = false;
-      elements.cancel.disabled = false;
+      syncButtons();
     });
+  }
+
+  function buildLookupArguments(action, intent) {
+    var args = Object.assign({}, action.receiptFixed || {});
+    var keyArg = (typeof action.receiptKeyArg === 'string' && action.receiptKeyArg.trim())
+      ? action.receiptKeyArg.trim()
+      : (intent.keyName || 'idempotency_key');
+    if (intent.idempotencyKey) args[keyArg] = intent.idempotencyKey;
+    if (Array.isArray(action.receiptCopyArgs)) {
+      action.receiptCopyArgs.forEach(function (name) {
+        if (intent.args && intent.args[name] !== undefined) args[name] = intent.args[name];
+      });
+    }
+    return args;
+  }
+
+  function findResultAction() {
+    if (state.busy || !state.action || !state.intent || state.intent.actionId !== state.action.id) return;
+    var action = state.action;
+    var intent = state.intent;
+    var receiptTool = action.receiptTool || action.lookupTool || null;
+
+    if (receiptTool) {
+      state.busy = true;
+      syncButtons();
+      setStatus(t('checkingResult'), '');
+      request('tools/call', { name: receiptTool, arguments: buildLookupArguments(action, intent) }).then(function (result) {
+        var payload = unwrap(result);
+        var found = Boolean(payload && payload.found !== false && (payload.receipt || payload.owner_receipt || payload.data || payload.result_id || payload.id));
+        if (found) {
+          intent.outcome = 'succeeded';
+          intent.receipt = extractReceipt(payload, intent);
+          clearPersistedIntent(action.id);
+          setStatus(t('resultFound'), 'success');
+          renderReceipt();
+          var refresh = document.getElementById('refresh');
+          if (refresh && typeof refresh.click === 'function') window.setTimeout(function () { refresh.click(); }, 250);
+        } else {
+          intent.outcome = 'uncertain';
+          persistIntent(intent);
+          setStatus(t('resultNotFound'), 'uncertain');
+          renderReceipt();
+        }
+      }).catch(function () {
+        intent.outcome = 'uncertain';
+        persistIntent(intent);
+        setStatus(t('resultNotFound'), 'uncertain');
+        renderReceipt();
+      }).finally(function () {
+        state.busy = false;
+        syncButtons();
+      });
+      return;
+    }
+
+    var readTool = action.readbackTool || state.widget.refreshTool || null;
+    if (readTool) {
+      state.busy = true;
+      syncButtons();
+      setStatus(t('checkingResult'), '');
+      var readArgs = cloneValue(state.widget.sourceArgs || state.widget.listArgs || {});
+      request('tools/call', { name: readTool, arguments: readArgs }).then(function (result) {
+        var payload = unwrap(result);
+        update(payload);
+        setStatus(t('resultCheckRefreshed'), 'uncertain');
+      }).catch(function () {
+        setStatus(t('resultNotFound'), 'uncertain');
+      }).finally(function () {
+        state.busy = false;
+        syncButtons();
+      });
+      return;
+    }
+
+    var refresh = document.getElementById('refresh');
+    if (refresh && typeof refresh.click === 'function') {
+      refresh.click();
+      setStatus(t('resultCheckRefreshed'), 'uncertain');
+    } else {
+      setStatus(t('resultNotFound'), 'uncertain');
+    }
   }
 
   function recordFromNode(node) {
@@ -432,7 +983,7 @@
           return itemId && selectedId === itemId;
         }) : null;
         if (selectedRecord) state.selected = selectedRecord;
-        else {
+        else if (!state.intent || state.intent.outcome !== 'uncertain') {
           state.selected = null;
           state.action = null;
         }
@@ -441,8 +992,7 @@
     ensurePanel();
     var actions = actionList();
     elements.panel.hidden = actions.length === 0;
-    if (actions.length && !state.action) renderForm();
-    else if (actions.length) renderForm();
+    if (actions.length) renderForm();
   }
 
   document.addEventListener('click', function (event) {
@@ -451,6 +1001,9 @@
     var item = recordFromNode(node);
     if (!item) return;
     state.selected = item;
+    if (!state.intent || state.intent.outcome !== 'uncertain') {
+      state.inputs = {};
+    }
     ensurePanel();
     renderForm();
   }, true);
@@ -460,6 +1013,7 @@
   });
 
   window.__SHD_WIDGET_ACTIONS_UPDATE__ = update;
+  window.__SHD_WIDGET_ACTIONS_STATE__ = function () { return state; };
 
   window.addEventListener('message', function (event) {
     if (!isTrustedParentMessage(event)) return;
@@ -469,8 +1023,18 @@
       var requestState = pending.get(message.id);
       pending.delete(message.id);
       window.clearTimeout(requestState.timeout);
-      if (message.error) requestState.reject(new Error(message.error.message || t('failure')));
-      else requestState.resolve(message.result);
+      if (message.error) {
+        var rpcErr = taggedError(
+          message.error.message || t('failure'),
+          classifyError({ shdCode: message.error.code, message: message.error.message }, message.error.data),
+          message.error.code,
+          message.error.data && message.error.data.status,
+          message.error.data
+        );
+        requestState.reject(rpcErr);
+      } else {
+        requestState.resolve(message.result);
+      }
       return;
     }
   }, { passive: true });

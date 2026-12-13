@@ -42,8 +42,11 @@ resource never authorizes a write.
   (invoices/payments; Time Tracking creates draft billing handoffs only after
   preview). Use `preview_only=true` or read current state before destructive
   timer/entry changes and require explicit confirmation (`confirm=true` when
-  required). After a lost response, report the unknown outcome and read current
-  state (`shd_get_time_tracking_state` / `shd_list_my_time_entries`). Never
+  required). After a lost response, report the unknown outcome, look up the
+  owner receipt via `shd_find_time_operation` using the original `action` and
+  `intent_id` (or re-read state via `shd_get_time_tracking_state` /
+  `shd_list_my_time_entries`), and reuse the exact same `intent_id` /
+  `idempotency_key` if retrying. Never
   propose or fabricate web/API-only actions (deleting budgets/rates, CSV export,
   billing handoff history) or unsupported MCP fields on `shd_preview_time_billing`
   / `shd_handoff_time_billing`; instead explain the boundary and direct the user

@@ -20,7 +20,7 @@ test('shd-routing module-map.md and SKILL.md define Time Tracking as an independ
     for (const doc of [moduleMap, routingSkill, ttSkill]) {
         assert.ok(doc.includes('shd_time_tracking_daily_reconciliation'), 'Prompt shd_time_tracking_daily_reconciliation must be documented');
         assert.ok(doc.includes('shd://modules/time-tracking/guide'), 'Guide resource must be documented');
-        assert.ok(!doc.includes('shd_find_time_operation'), 'Nonexistent shd_find_time_operation must not be referenced');
+        assert.ok(doc.includes('shd_find_time_operation'), 'Registered receipt lookup tool shd_find_time_operation must be documented');
     }
 
     // Unsupported Time Tracking actions and fields must be explicitly documented with safe web paths
@@ -64,13 +64,12 @@ test('shd-routing module-map.md and SKILL.md define Time Tracking as an independ
 
 test('McpTasksAndDocumentsExecutionOperations.php maps exact registered Time Tracking MCP tools without stale names', () => {
     const php = read('backend/host/Http/Controllers/Api/McpTasksAndDocumentsExecutionOperations.php');
-    assert.ok(!php.includes('shd_find_time_operation'), 'Stale shd_find_time_operation must be removed');
     assert.ok(!php.includes('shd_list_billing_handoffs'), 'Stale shd_list_billing_handoffs must be removed');
 
     const fnMatch = php.match(/private function mcpTimeTrackingOperations\(string \$tool\): \?array\s*\{([\s\S]*?)\n    \}/);
     assert.ok(fnMatch, 'mcpTimeTrackingOperations method not found');
     const mappedTools = [...new Set([...fnMatch[1].matchAll(/'(shd_[a-z0-9_]+)'/g)].map((m) => m[1]))].sort();
-    assert.equal(mappedTools.length, 29, `Expected 29 Time Tracking tools, found ${mappedTools.length}`);
+    assert.equal(mappedTools.length, 33, `Expected 33 Time Tracking tools, found ${mappedTools.length}`);
 
     const providerPath = '/var/www/shd-modules-time-tracking/backend/host/Mcp/Catalog/TimeTrackingToolCatalogProvider.php';
     if (fs.existsSync(providerPath)) {
