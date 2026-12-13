@@ -121,8 +121,13 @@
   };
   var pending = new Map();
   var intentsByAction = new Map();
+  var activeInFlight = new Map();
   var nextRequestId = 1;
   var elements = {};
+
+  function hasActiveInFlightRequest(actionId) {
+    return Boolean(actionId && activeInFlight.has(actionId));
+  }
 
   function t(key) {
     return (copy[state.lang] && copy[state.lang][key]) || copy.en[key] || key;
@@ -211,6 +216,17 @@
     }
   }
 
+  function reconcileRestoredIntent(intent) {
+    if (!object(intent) || !intent.actionId) return intent;
+    if (intent.outcome === 'in_flight' && !hasActiveInFlightRequest(intent.actionId)) {
+      intent.outcome = 'uncertain';
+      if (!intent.errorCode) intent.errorCode = 'interrupted_in_flight';
+      if (!intent.errorMessage) intent.errorMessage = t('uncertainOutcome');
+      persistIntent(intent);
+    }
+    return intent;
+  }
+
   function loadPersistedIntent(actionId) {
     if (!actionId) return null;
     var key = storageKey(actionId);
@@ -220,6 +236,7 @@
         if (raw) {
           var parsed = JSON.parse(raw);
           if (object(parsed) && parsed.actionId === actionId) {
+            reconcileRestoredIntent(parsed);
             intentsByAction.set(key, cloneValue(parsed));
             return parsed;
           }
@@ -231,7 +248,7 @@
     if (intentsByAction.has(key)) {
       var cached = intentsByAction.get(key);
       if (object(cached) && cached.actionId === actionId) {
-        return cloneValue(cached);
+        return reconcileRestoredIntent(cloneValue(cached));
       }
     }
     return null;
@@ -637,7 +654,9 @@
   function syncButtons() {
     if (!elements.submit) return;
     var hasAction = Boolean(state.action);
-    var activeIntent = hasAction && state.intent && state.intent.actionId === state.action.id ? state.intent : null;
+    var activeIntent = hasAction && state.intent && state.intent.actionId === state.action.id
+      ? reconcileRestoredIntent(state.intent)
+      : null;
     var isUncertain = Boolean(activeIntent && activeIntent.outcome === 'uncertain');
     var isSucceeded = Boolean(activeIntent && activeIntent.outcome === 'succeeded');
     var hasFinishedOrFailed = Boolean(activeIntent && activeIntent.outcome && activeIntent.outcome !== 'in_flight');
@@ -793,23 +812,38 @@
 
   function resolveIntentForSubmit(action, mode) {
     var keyName = idempotencyKeyName(action);
-    var active = state.intent && state.intent.actionId === action.id ? state.intent : null;
+    var active = state.intent && state.intent.actionId === action.id
+      ? reconcileRestoredIntent(state.intent)
+      : loadPersistedIntent(action.id);
+    if (active && (!state.intent || state.intent.actionId !== action.id)) {
+      state.intent = active;
+    }
 
     if (mode === 'retry') {
       if (!active || active.outcome !== 'uncertain') return null;
       return active;
     }
 
+    if (active && active.outcome === 'in_flight') {
+      return null;
+    }
+
+    if (active && active.outcome === 'uncertain') {
+      var uncertainMsg = t('uncertainOutcome');
+      try {
+        var currentSemantic = collectSemanticArguments(action);
+        if (fingerprintArgs(currentSemantic, keyName) !== active.fingerprint) {
+          uncertainMsg = t('uncertainInputChanged');
+        }
+      } catch (ignoreValidation) {
+        uncertainMsg = t('uncertainInputChanged');
+      }
+      throw taggedError(uncertainMsg, 'uncertain', 'uncertain_intent_active');
+    }
+
     var semanticArgs = collectSemanticArguments(action);
     var draftValues = snapshotFormDraft();
     var fingerprint = fingerprintArgs(semanticArgs, keyName);
-
-    if (active && active.outcome === 'uncertain') {
-      if (active.fingerprint === fingerprint) {
-        return active;
-      }
-      throw taggedError(t('uncertainInputChanged'), 'uncertain', 'uncertain_intent_active');
-    }
 
     var intentKey = keyName ? createIntentKey() : null;
     var pinnedArgs = cloneValue(semanticArgs);
@@ -876,6 +910,8 @@
     state.intent = intent;
 
     state.busy = true;
+    var requestToken = nextRequestId++;
+    activeInFlight.set(action.id, requestToken);
     syncButtons();
     setStatus(t('loading'), '');
     renderReceipt();
@@ -902,6 +938,9 @@
       setStatus(outcomeMessage(outcome, error && error.message), outcome);
       renderReceipt();
     }).finally(function () {
+      if (activeInFlight.get(action.id) === requestToken) {
+        activeInFlight.delete(action.id);
+      }
       state.busy = false;
       syncButtons();
     });
@@ -1025,7 +1064,7 @@
           return itemId && selectedId === itemId;
         }) : null;
         if (selectedRecord) state.selected = selectedRecord;
-        else if (!state.intent || state.intent.outcome !== 'uncertain') {
+        else if (!state.intent || (state.intent.outcome !== 'uncertain' && state.intent.outcome !== 'in_flight')) {
           state.selected = null;
           state.action = null;
         }
@@ -1043,7 +1082,7 @@
     var item = recordFromNode(node);
     if (!item) return;
     state.selected = item;
-    if (!state.intent || state.intent.outcome !== 'uncertain') {
+    if (!state.intent || (state.intent.outcome !== 'uncertain' && state.intent.outcome !== 'in_flight')) {
       state.inputs = {};
     }
     ensurePanel();

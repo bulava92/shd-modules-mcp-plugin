@@ -578,3 +578,185 @@ test('S.05: switching action and returning preserves uncertain key & allows rece
   assert.equal(calls[1].args.idempotency_key, originalKey);
   assert.equal(app.getState().intent.outcome, 'succeeded');
 });
+
+test('S.05: widget reload during in_flight promotes orphaned intent to uncertain, blocks new-key submit, and preserves key across action switch for lookup & retry', async () => {
+  const sharedStorage = new Map();
+  const makeEnvWithStorage = (lang = 'en') => {
+    const env = createFakeDom({ lang });
+    env.window.sessionStorage = {
+      getItem: (k) => (sharedStorage.has(k) ? sharedStorage.get(k) : null),
+      setItem: (k, v) => sharedStorage.set(k, String(v)),
+      removeItem: (k) => sharedStorage.delete(k),
+    };
+    return env;
+  };
+  const source = await readFile(
+    new URL('../plugins/shd-mcp-plugin/widgets/_shared/write-actions.js', import.meta.url),
+    'utf8',
+  );
+  const bootIntoEnv = (env, callTool) => {
+    env.window.openai = { callTool };
+    const context = vm.createContext({
+      window: env.window,
+      document: env.document,
+      URL,
+      Map,
+      Promise,
+      Error,
+      Number,
+      Boolean,
+      String,
+      Object,
+      Array,
+      JSON,
+      Date,
+      Math,
+      crypto: globalThis.crypto,
+      setTimeout,
+      clearTimeout,
+    });
+    vm.runInContext(source, context);
+    return {
+      ...env,
+      update: env.window.__SHD_WIDGET_ACTIONS_UPDATE__,
+      getState: env.window.__SHD_WIDGET_ACTIONS_STATE__,
+    };
+  };
+
+  const widgetPayload = {
+    data: [{ id: 10, title: 'Original' }],
+    meta: {
+      widget: {
+        id: 'tasks',
+        actions: [
+          {
+            id: 'create-task',
+            tool: 'shd_create_task',
+            label: { en: 'Create task' },
+            idempotencyKey: true,
+            receiptTool: 'shd_lookup_task_receipt',
+            fields: [{ name: 'title', label: { en: 'Title' }, type: 'text', required: true }],
+          },
+          {
+            id: 'other-action',
+            tool: 'shd_other_action',
+            label: { en: 'Other action' },
+            idempotencyKey: true,
+            fields: [{ name: 'note', label: { en: 'Note' }, type: 'text' }],
+          },
+        ],
+      },
+    },
+  };
+
+  // 1. First widget instance sends a write command whose promise NEVER resolves (widget reloads mid-flight!)
+  const firstCalls = [];
+  const app1 = bootIntoEnv(makeEnvWithStorage('en'), (name, args) => {
+    firstCalls.push({ name, args });
+    return new Promise(() => {}); // Never resolves before reload
+  });
+  app1.update(widgetPayload);
+
+  const select1 = app1.main.querySelector('.shd-widget-actions-select');
+  select1.value = 'create-task';
+  select1.dispatchEvent('change');
+  const title1 = app1.main.querySelector('input[name="title"]');
+  title1.value = 'Install gateway';
+  title1.dispatchEvent('input');
+  app1.main.querySelector('.shd-widget-actions-form').dispatchEvent({ type: 'submit', preventDefault() {} });
+  await flushMicrotasks();
+
+  assert.equal(firstCalls.length, 1);
+  const originalKey = firstCalls[0].args.idempotency_key;
+  assert.ok(typeof originalKey === 'string' && originalKey.startsWith('shd-widget-'));
+  const storedRaw = sharedStorage.get('shd-widget-intent:tasks:create-task');
+  assert.ok(storedRaw, 'in_flight intent must be persisted in sessionStorage before reload');
+  assert.equal(JSON.parse(storedRaw).outcome, 'in_flight');
+
+  // 2. Simulate full widget reload (fresh JS VM sharing the same tab sessionStorage)
+  const secondCalls = [];
+  let secondMode = 'not_found';
+  const app2 = bootIntoEnv(makeEnvWithStorage('en'), async (name, args) => {
+    secondCalls.push({ name, args });
+    if (name === 'shd_lookup_task_receipt') {
+      if (secondMode === 'receipt_found') {
+        return {
+          structuredContent: {
+            found: true,
+            owner_receipt: {
+              owner_module: 'tasks',
+              entity_id: 955,
+              idempotency_key: args.idempotency_key,
+            },
+          },
+        };
+      }
+      return { structuredContent: { found: false } };
+    }
+    return {
+      structuredContent: {
+        ok: true,
+        replayed: true,
+        owner_receipt: {
+          owner_module: 'tasks',
+          entity_id: 955,
+          idempotency_key: args.idempotency_key,
+        },
+      },
+    };
+  });
+  app2.update(widgetPayload);
+
+  // Select action after reload -> orphaned in_flight MUST automatically become uncertain!
+  const select2 = app2.main.querySelector('.shd-widget-actions-select');
+  select2.value = 'create-task';
+  select2.dispatchEvent('change');
+
+  assert.equal(app2.getState().intent?.outcome, 'uncertain', 'orphaned in_flight must be promoted to uncertain after reload');
+  assert.equal(app2.getState().intent?.idempotencyKey, originalKey);
+  assert.equal(app2.main.querySelector('.shd-widget-actions-submit').hidden, true, 'normal submit must be hidden until resolved');
+  assert.equal(app2.main.querySelector('.shd-widget-actions-retry').hidden, false, 'Retry must be visible after reload');
+  assert.equal(app2.main.querySelector('.shd-widget-actions-lookup').hidden, false, 'Find result must be visible after reload');
+  assert.equal(app2.main.querySelector('.shd-widget-actions-new').hidden, false, 'New intent must be visible after reload');
+  assert.equal(app2.main.querySelector('.shd-widget-actions-status').getAttribute('data-shd-outcome'), 'uncertain');
+
+  // Attempting normal submit (even with identical input!) MUST NOT generate a new key or overwrite originalKey!
+  app2.main.querySelector('.shd-widget-actions-form').dispatchEvent({ type: 'submit', preventDefault() {} });
+  await flushMicrotasks();
+  assert.equal(secondCalls.length, 0, 'normal submit during restored in_flight/uncertain MUST be blocked');
+  assert.equal(app2.getState().intent?.idempotencyKey, originalKey);
+
+  // Switch away to another action and back -> originalKey & uncertain status STILL preserved!
+  select2.value = 'other-action';
+  select2.dispatchEvent('change');
+  select2.value = 'create-task';
+  select2.dispatchEvent('change');
+  assert.equal(app2.getState().intent?.outcome, 'uncertain');
+  assert.equal(app2.getState().intent?.idempotencyKey, originalKey);
+  assert.equal(app2.main.querySelector('.shd-widget-actions-lookup').hidden, false);
+  assert.equal(app2.main.querySelector('.shd-widget-actions-retry').hidden, false);
+
+  // Find result uses exact originalKey (not found -> stays uncertain with same key)
+  app2.main.querySelector('.shd-widget-actions-lookup').click();
+  await flushMicrotasks();
+  assert.equal(secondCalls.length, 1);
+  assert.equal(secondCalls[0].name, 'shd_lookup_task_receipt');
+  assert.equal(secondCalls[0].args.idempotency_key, originalKey);
+  assert.equal(app2.getState().intent?.outcome, 'uncertain');
+
+  // Retry sends exact originalKey & original pinned payload
+  app2.main.querySelector('.shd-widget-actions-retry').click();
+  await flushMicrotasks();
+  assert.equal(secondCalls.length, 2);
+  assert.equal(secondCalls[1].name, 'shd_create_task');
+  assert.equal(secondCalls[1].args.idempotency_key, originalKey);
+  assert.equal(secondCalls[1].args.title, 'Install gateway');
+  assert.equal(app2.getState().intent?.outcome, 'succeeded');
+
+  // Explicit New intent allows minting a fresh distinct key
+  app2.main.querySelector('.shd-widget-actions-new').click();
+  app2.main.querySelector('.shd-widget-actions-form').dispatchEvent({ type: 'submit', preventDefault() {} });
+  await flushMicrotasks();
+  assert.equal(secondCalls.length, 3);
+  assert.notEqual(secondCalls[2].args.idempotency_key, originalKey);
+});
