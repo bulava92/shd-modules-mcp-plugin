@@ -760,3 +760,211 @@ test('S.05: widget reload during in_flight promotes orphaned intent to uncertain
   assert.equal(secondCalls.length, 3);
   assert.notEqual(secondCalls[2].args.idempotency_key, originalKey);
 });
+
+test('S.05 v5: sessionStorage.getItem error after reload blocks new-key submit even if setItem recovers, and restores original key once readable', async () => {
+  const sharedStorage = new Map();
+  let getItemThrows = false;
+  let getItemThrowCount = 0;
+  let setItemCalledCount = 0;
+
+  const makeFlakyEnv = (lang = 'en') => {
+    const env = createFakeDom({ lang });
+    env.window.sessionStorage = {
+      getItem: (k) => {
+        if (getItemThrows) {
+          getItemThrowCount += 1;
+          throw new Error('SecurityError: sessionStorage temporarily unreadable');
+        }
+        return sharedStorage.has(k) ? sharedStorage.get(k) : null;
+      },
+      setItem: (k, v) => {
+        setItemCalledCount += 1;
+        sharedStorage.set(k, String(v));
+      },
+      removeItem: (k) => sharedStorage.delete(k),
+    };
+    return env;
+  };
+  const source = await readFile(
+    new URL('../plugins/shd-mcp-plugin/widgets/_shared/write-actions.js', import.meta.url),
+    'utf8',
+  );
+  const bootIntoEnv = (env, callTool) => {
+    env.window.openai = { callTool };
+    const context = vm.createContext({
+      window: env.window,
+      document: env.document,
+      URL,
+      Map,
+      Set,
+      Promise,
+      Error,
+      Number,
+      Boolean,
+      String,
+      Object,
+      Array,
+      JSON,
+      Date,
+      Math,
+      crypto: globalThis.crypto,
+      setTimeout,
+      clearTimeout,
+    });
+    vm.runInContext(source, context);
+    return {
+      ...env,
+      update: env.window.__SHD_WIDGET_ACTIONS_UPDATE__,
+      getState: env.window.__SHD_WIDGET_ACTIONS_STATE__,
+    };
+  };
+
+  const widgetPayload = {
+    data: [{ id: 10, title: 'Original' }],
+    meta: {
+      widget: {
+        id: 'tasks',
+        actions: [
+          {
+            id: 'create-task',
+            tool: 'shd_create_task',
+            label: { en: 'Create task' },
+            idempotencyKey: true,
+            receiptTool: 'shd_lookup_task_receipt',
+            fields: [{ name: 'title', label: { en: 'Title' }, type: 'text', required: true }],
+          },
+          {
+            id: 'other-action',
+            tool: 'shd_other_action',
+            label: { en: 'Other action' },
+            idempotencyKey: true,
+            fields: [{ name: 'note', label: { en: 'Note' }, type: 'text' }],
+          },
+        ],
+      },
+    },
+  };
+
+  // 1. Instance 1 sends action A and reloads while in_flight
+  const calls1 = [];
+  const app1 = bootIntoEnv(makeFlakyEnv('en'), (name, args) => {
+    calls1.push({ name, args });
+    return new Promise(() => {});
+  });
+  app1.update(widgetPayload);
+  const sel1 = app1.main.querySelector('.shd-widget-actions-select');
+  sel1.value = 'create-task';
+  sel1.dispatchEvent('change');
+  const title1 = app1.main.querySelector('input[name="title"]');
+  title1.value = 'Critical command A';
+  title1.dispatchEvent('input');
+  app1.main.querySelector('.shd-widget-actions-form').dispatchEvent({ type: 'submit', preventDefault() {} });
+  await flushMicrotasks();
+
+  assert.equal(calls1.length, 1);
+  const originalKey = calls1[0].args.idempotency_key;
+  assert.equal(JSON.parse(sharedStorage.get('shd-widget-intent:tasks:create-task')).idempotencyKey, originalKey);
+
+  // 2. Reload into fresh VM where getItem throws on select AND on resolveIntentForSubmit, while setItem WOULD succeed!
+  getItemThrows = true;
+  setItemCalledCount = 0;
+  const calls2 = [];
+  const app2 = bootIntoEnv(makeFlakyEnv('en'), async (name, args) => {
+    calls2.push({ name, args });
+    return {
+      structuredContent: {
+        ok: true,
+        replayed: true,
+        owner_receipt: { owner_module: 'tasks', entity_id: 999, idempotency_key: args.idempotency_key },
+      },
+    };
+  });
+  app2.update(widgetPayload);
+
+  const sel2 = app2.main.querySelector('.shd-widget-actions-select');
+  sel2.value = 'create-task';
+  sel2.dispatchEvent('change');
+
+  assert.ok(app2.getState().recoveryReadError, 'recoveryReadError must be tracked distinctly when getItem throws');
+  assert.equal(app2.getState().recoveryReadError.code, 'storage_read_unavailable');
+  assert.equal(app2.main.querySelector('.shd-widget-actions-submit').hidden, true, 'submit must be hidden on storage read error');
+  assert.equal(app2.main.querySelector('.shd-widget-actions-retry').hidden, false, 'retry recovery must be visible');
+  assert.equal(app2.main.querySelector('.shd-widget-actions-new').hidden, false, 'explicit New intent must be available');
+
+  // Fill same input and attempt submit while getItem throws (even though setItem is writable!)
+  const title2 = app2.main.querySelector('input[name="title"]');
+  title2.value = 'Critical command A';
+  title2.dispatchEvent('input');
+  app2.main.querySelector('.shd-widget-actions-form').dispatchEvent({ type: 'submit', preventDefault() {} });
+  await flushMicrotasks();
+
+  assert.equal(calls2.length, 0, 'tools/call MUST NOT run while storage read fails');
+  assert.equal(setItemCalledCount, 0, 'setItem MUST NOT overwrite old in_flight key');
+  assert.equal(JSON.parse(sharedStorage.get('shd-widget-intent:tasks:create-task')).idempotencyKey, originalKey, 'original in_flight key in sessionStorage preserved untouched');
+
+  // Switch to another action and return while getItem still throws -> still blocked!
+  sel2.value = 'other-action';
+  sel2.dispatchEvent('change');
+  sel2.value = 'create-task';
+  sel2.dispatchEvent('change');
+  assert.ok(app2.getState().recoveryReadError, 'returning to action A while unreadable keeps recoveryReadError active');
+  assert.equal(app2.main.querySelector('.shd-widget-actions-submit').hidden, true);
+
+  // 3. Storage read recovers -> switching away & back OR submitting restores original in_flight -> uncertain key (NO new key!)
+  getItemThrows = false;
+  sel2.value = 'other-action';
+  sel2.dispatchEvent('change');
+  sel2.value = 'create-task';
+  sel2.dispatchEvent('change');
+
+  assert.equal(app2.getState().recoveryReadError, null, 'recoveryReadError cleared once read succeeds');
+  assert.equal(app2.getState().intent?.outcome, 'uncertain');
+  assert.equal(app2.getState().intent?.idempotencyKey, originalKey, 'original key recovered after storage access restored');
+  assert.equal(app2.main.querySelector('.shd-widget-actions-submit').hidden, true);
+  assert.equal(app2.main.querySelector('.shd-widget-actions-retry').hidden, false);
+  assert.equal(app2.main.querySelector('.shd-widget-actions-lookup').hidden, false);
+
+  // Retry sends EXACT original key & original pinned payload
+  app2.main.querySelector('.shd-widget-actions-retry').click();
+  await flushMicrotasks();
+  assert.equal(calls2.length, 1);
+  assert.equal(calls2[0].args.idempotency_key, originalKey);
+  assert.equal(calls2[0].args.title, 'Critical command A');
+  assert.equal(app2.getState().intent?.outcome, 'succeeded');
+
+  // 4. Separate reload with unreadable storage -> explicit New intent allows starting fresh once writable
+  sharedStorage.set('shd-widget-intent:tasks:create-task', JSON.stringify({
+    actionId: 'create-task',
+    tool: 'shd_create_task',
+    keyName: 'idempotency_key',
+    idempotencyKey: 'old-abandoned-key',
+    fingerprint: '{}',
+    args: { title: 'Old', idempotency_key: 'old-abandoned-key' },
+    draftValues: { title: 'Old' },
+    outcome: 'in_flight',
+  }));
+  getItemThrows = true;
+  const calls3 = [];
+  const app3 = bootIntoEnv(makeFlakyEnv('en'), async (name, args) => {
+    calls3.push({ name, args });
+    return { structuredContent: { ok: true } };
+  });
+  app3.update(widgetPayload);
+  const sel3 = app3.main.querySelector('.shd-widget-actions-select');
+  sel3.value = 'create-task';
+  sel3.dispatchEvent('change');
+  assert.ok(app3.getState().recoveryReadError);
+
+  // User explicitly clicks New intent to abandon previous command, storage becomes writable
+  getItemThrows = false;
+  app3.main.querySelector('.shd-widget-actions-new').click();
+  assert.equal(app3.getState().recoveryReadError, null);
+  assert.equal(app3.main.querySelector('.shd-widget-actions-submit').hidden, false);
+  const title3 = app3.main.querySelector('input[name="title"]');
+  title3.value = 'Deliberate fresh command';
+  title3.dispatchEvent('input');
+  app3.main.querySelector('.shd-widget-actions-form').dispatchEvent({ type: 'submit', preventDefault() {} });
+  await flushMicrotasks();
+  assert.equal(calls3.length, 1);
+  assert.notEqual(calls3[0].args.idempotency_key, 'old-abandoned-key');
+});

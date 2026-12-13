@@ -56,6 +56,8 @@
       receiptDeliveries: 'Доставки',
       requestTimeout: 'Превышено время ожидания ответа.',
       storageUnavailable: 'Не удалось сохранить ключ намерения в хранилище вкладки. Освободите sessionStorage и повторите отправку.',
+      storageReadUnavailable: 'Не удалось проверить сохранённое намерение в хранилище вкладки. Повторите проверку после восстановления доступа или явно начните новое намерение.',
+      retryRecovery: 'Проверить хранилище',
     },
     en: {
       actions: 'Actions',
@@ -94,6 +96,8 @@
       receiptDeliveries: 'Deliveries',
       requestTimeout: 'Request timed out.',
       storageUnavailable: 'Could not persist the intent key in tab storage. Free up sessionStorage and try again.',
+      storageReadUnavailable: 'Could not read saved intent state from tab storage. Retry recovery once storage is readable or explicitly start a new intent.',
+      retryRecovery: 'Retry recovery',
     },
   };
 
@@ -115,12 +119,15 @@
     action: null,
     inputs: {},
     intent: null,
+    recoveryReadError: null,
     status: { message: '', kind: '' },
     busy: false,
     lang: String(document.documentElement.lang || 'ru').toLowerCase().indexOf('ru') === 0 ? 'ru' : 'en',
   };
   var pending = new Map();
   var intentsByAction = new Map();
+  var recoveryErrorsByAction = new Map();
+  var abandonedRecoveryByAction = new Map();
   var activeInFlight = new Map();
   var nextRequestId = 1;
   var elements = {};
@@ -227,31 +234,54 @@
     return intent;
   }
 
-  function loadPersistedIntent(actionId) {
-    if (!actionId) return null;
+  function readPersistedIntentResult(actionId) {
+    if (!actionId) return { status: 'ok', intent: null, error: null };
     var key = storageKey(actionId);
+    var storageReadFailed = false;
     try {
-      if (typeof window !== 'undefined' && window.sessionStorage) {
+      if (typeof window === 'undefined' || !window.sessionStorage) {
+        storageReadFailed = true;
+      } else {
         var raw = window.sessionStorage.getItem(key);
         if (raw) {
           var parsed = JSON.parse(raw);
           if (object(parsed) && parsed.actionId === actionId) {
+            recoveryErrorsByAction.delete(key);
+            abandonedRecoveryByAction.delete(key);
             reconcileRestoredIntent(parsed);
             intentsByAction.set(key, cloneValue(parsed));
-            return parsed;
+            return { status: 'ok', intent: parsed, error: null };
           }
+          storageReadFailed = true;
+        } else {
+          recoveryErrorsByAction.delete(key);
         }
       }
     } catch (error) {
-      // Fall back to in-memory intent map below.
+      storageReadFailed = true;
     }
     if (intentsByAction.has(key)) {
       var cached = intentsByAction.get(key);
       if (object(cached) && cached.actionId === actionId) {
-        return reconcileRestoredIntent(cloneValue(cached));
+        recoveryErrorsByAction.delete(key);
+        return { status: 'ok', intent: reconcileRestoredIntent(cloneValue(cached)), error: null };
       }
     }
-    return null;
+    if (storageReadFailed) {
+      var readErr = {
+        actionId: actionId,
+        code: 'storage_read_unavailable',
+        message: t('storageReadUnavailable'),
+      };
+      recoveryErrorsByAction.set(key, readErr);
+      return { status: 'unreadable', intent: null, error: readErr };
+    }
+    return { status: 'ok', intent: null, error: null };
+  }
+
+  function loadPersistedIntent(actionId) {
+    var result = readPersistedIntentResult(actionId);
+    return result.status === 'ok' ? result.intent : null;
   }
 
   function clearPersistedIntent(actionId) {
@@ -526,12 +556,24 @@
       var selected = actionList().find(function (action) { return action.id === select.value; });
       state.action = selected || null;
       state.inputs = {};
-      state.intent = selected ? loadPersistedIntent(selected.id) : null;
-      if (state.intent && object(state.intent.draftValues)) {
-        state.inputs = cloneValue(state.intent.draftValues);
-      }
-      if (state.intent && state.intent.outcome === 'uncertain') {
-        state.status = { message: t('uncertainOutcome'), kind: 'uncertain' };
+      state.intent = null;
+      state.recoveryReadError = null;
+      if (selected) {
+        var restored = readPersistedIntentResult(selected.id);
+        if (restored.status === 'unreadable') {
+          state.recoveryReadError = restored.error;
+          state.status = { message: restored.error.message, kind: 'uncertain' };
+        } else {
+          state.intent = restored.intent;
+          if (state.intent && object(state.intent.draftValues)) {
+            state.inputs = cloneValue(state.intent.draftValues);
+          }
+          if (state.intent && state.intent.outcome === 'uncertain') {
+            state.status = { message: t('uncertainOutcome'), kind: 'uncertain' };
+          } else {
+            state.status = { message: '', kind: '' };
+          }
+        }
       } else {
         state.status = { message: '', kind: '' };
       }
@@ -657,15 +699,17 @@
     var activeIntent = hasAction && state.intent && state.intent.actionId === state.action.id
       ? reconcileRestoredIntent(state.intent)
       : null;
+    var hasRecoveryReadError = Boolean(hasAction && state.recoveryReadError && state.recoveryReadError.actionId === state.action.id);
     var isUncertain = Boolean(activeIntent && activeIntent.outcome === 'uncertain');
     var isSucceeded = Boolean(activeIntent && activeIntent.outcome === 'succeeded');
     var hasFinishedOrFailed = Boolean(activeIntent && activeIntent.outcome && activeIntent.outcome !== 'in_flight');
 
-    elements.submit.hidden = !hasAction || isUncertain;
+    elements.submit.hidden = !hasAction || isUncertain || hasRecoveryReadError;
     elements.cancel.hidden = !hasAction;
-    elements.retry.hidden = !isUncertain;
+    elements.retry.hidden = !(isUncertain || hasRecoveryReadError);
+    elements.retry.textContent = hasRecoveryReadError ? t('retryRecovery') : t('retry');
     elements.lookup.hidden = !isUncertain;
-    elements.newIntent.hidden = !hasFinishedOrFailed;
+    elements.newIntent.hidden = !(hasFinishedOrFailed || hasRecoveryReadError);
     elements.newIntent.textContent = isSucceeded ? t('createAnother') : t('newIntent');
 
     elements.submit.disabled = state.busy;
@@ -803,6 +847,12 @@
 
   function startNewIntent() {
     if (state.busy || !state.action) return;
+    var key = storageKey(state.action.id);
+    if (recoveryErrorsByAction.has(key) || (state.recoveryReadError && state.recoveryReadError.actionId === state.action.id)) {
+      abandonedRecoveryByAction.set(key, true);
+    }
+    recoveryErrorsByAction.delete(key);
+    state.recoveryReadError = null;
     clearPersistedIntent(state.action.id);
     state.intent = null;
     setStatus('', '');
@@ -812,15 +862,32 @@
 
   function resolveIntentForSubmit(action, mode) {
     var keyName = idempotencyKeyName(action);
-    var active = state.intent && state.intent.actionId === action.id
-      ? reconcileRestoredIntent(state.intent)
-      : loadPersistedIntent(action.id);
-    if (active && (!state.intent || state.intent.actionId !== action.id)) {
-      state.intent = active;
+    var key = storageKey(action.id);
+    var active = null;
+    if (state.intent && state.intent.actionId === action.id) {
+      active = reconcileRestoredIntent(state.intent);
+    } else if (!abandonedRecoveryByAction.has(key)) {
+      var readResult = readPersistedIntentResult(action.id);
+      if (readResult.status === 'unreadable') {
+        state.recoveryReadError = readResult.error;
+        state.intent = null;
+        throw taggedError(readResult.error.message, 'uncertain', readResult.error.code);
+      }
+      state.recoveryReadError = null;
+      active = readResult.intent;
+      if (active) {
+        state.intent = active;
+        if (object(active.draftValues)) {
+          state.inputs = cloneValue(active.draftValues);
+        }
+      }
     }
 
     if (mode === 'retry') {
-      if (!active || active.outcome !== 'uncertain') return null;
+      if (!active || active.outcome !== 'uncertain') {
+        setStatus('', '');
+        return null;
+      }
       return active;
     }
 
@@ -890,10 +957,15 @@
     } catch (error) {
       var errKind = (error && error.shdOutcome) || 'validation';
       setStatus(error && error.message ? error.message : t('failure'), errKind);
+      renderReceipt();
       syncButtons();
       return;
     }
-    if (!intent) return;
+    if (!intent) {
+      renderReceipt();
+      syncButtons();
+      return;
+    }
 
     intent.outcome = 'in_flight';
     intent.errorCode = null;
@@ -907,6 +979,9 @@
       syncButtons();
       return;
     }
+    abandonedRecoveryByAction.delete(storageKey(action.id));
+    recoveryErrorsByAction.delete(storageKey(action.id));
+    state.recoveryReadError = null;
     state.intent = intent;
 
     state.busy = true;
