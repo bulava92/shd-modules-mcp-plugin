@@ -888,7 +888,8 @@ test('S.05 v5: sessionStorage.getItem error after reload blocks new-key submit e
   assert.ok(app2.getState().recoveryReadError, 'recoveryReadError must be tracked distinctly when getItem throws');
   assert.equal(app2.getState().recoveryReadError.code, 'storage_read_unavailable');
   assert.equal(app2.main.querySelector('.shd-widget-actions-submit').hidden, true, 'submit must be hidden on storage read error');
-  assert.equal(app2.main.querySelector('.shd-widget-actions-retry').hidden, false, 'retry recovery must be visible');
+  assert.equal(app2.main.querySelector('.shd-widget-actions-check-storage').hidden, false, 'check storage recovery button must be visible');
+  assert.equal(app2.main.querySelector('.shd-widget-actions-retry').hidden, true, 'write retry must stay hidden while storage is unreadable');
   assert.equal(app2.main.querySelector('.shd-widget-actions-new').hidden, false, 'explicit New intent must be available');
 
   // Fill same input and attempt submit while getItem throws (even though setItem is writable!)
@@ -967,4 +968,181 @@ test('S.05 v5: sessionStorage.getItem error after reload blocks new-key submit e
   await flushMicrotasks();
   assert.equal(calls3.length, 1);
   assert.notEqual(calls3[0].args.idempotency_key, 'old-abandoned-key');
+});
+
+test('S.05 v6: clicking Check storage after storage read recovery NEVER invokes tools/call, displays object/version/key, and exposes Find result & explicit Retry', async () => {
+  const sharedStorage = new Map();
+  let getItemThrows = false;
+  const makeFlakyEnv = (lang = 'ru') => {
+    const env = createFakeDom({ lang });
+    env.window.sessionStorage = {
+      getItem: (k) => {
+        if (getItemThrows) throw new Error('SecurityError: temporarily unreadable');
+        return sharedStorage.has(k) ? sharedStorage.get(k) : null;
+      },
+      setItem: (k, v) => sharedStorage.set(k, String(v)),
+      removeItem: (k) => sharedStorage.delete(k),
+    };
+    return env;
+  };
+  const source = await readFile(
+    new URL('../plugins/shd-mcp-plugin/widgets/_shared/write-actions.js', import.meta.url),
+    'utf8',
+  );
+  const bootIntoEnv = (env, callTool) => {
+    env.window.openai = { callTool };
+    const context = vm.createContext({
+      window: env.window,
+      document: env.document,
+      URL,
+      Map,
+      Set,
+      Promise,
+      Error,
+      Number,
+      Boolean,
+      String,
+      Object,
+      Array,
+      JSON,
+      Date,
+      Math,
+      crypto: globalThis.crypto,
+      setTimeout,
+      clearTimeout,
+    });
+    vm.runInContext(source, context);
+    return {
+      ...env,
+      update: env.window.__SHD_WIDGET_ACTIONS_UPDATE__,
+      getState: env.window.__SHD_WIDGET_ACTIONS_STATE__,
+    };
+  };
+
+  const widgetPayload = {
+    data: [{ id: 42, title: 'Task 42', updated_at: '2026-12-13T09:00:00Z' }],
+    meta: {
+      widget: {
+        id: 'tasks',
+        actions: [
+          {
+            id: 'update-task',
+            tool: 'shd_update_task',
+            label: { ru: 'Обновить задачу', en: 'Update task' },
+            idempotencyKey: true,
+            receiptTool: 'shd_lookup_task_receipt',
+            fields: [
+              { name: 'task_id', label: { ru: 'Задача' }, type: 'number', required: true, default: 42 },
+              { name: 'expected_updated_at', label: { ru: 'Версия' }, type: 'text', default: '2026-12-13T09:00:00Z' },
+              { name: 'title', label: { ru: 'Название' }, type: 'text', required: true },
+            ],
+          },
+          {
+            id: 'other-action',
+            tool: 'shd_other_action',
+            label: { ru: 'Другое действие' },
+            idempotencyKey: true,
+            fields: [{ name: 'note', label: { ru: 'Заметка' }, type: 'text' }],
+          },
+        ],
+      },
+    },
+  };
+
+  // 1. Send command A, interrupt before owner reply (remains in_flight in sessionStorage)
+  const calls1 = [];
+  const app1 = bootIntoEnv(makeFlakyEnv('ru'), (name, args) => {
+    calls1.push({ name, args });
+    return new Promise(() => {});
+  });
+  app1.update(widgetPayload);
+  const sel1 = app1.main.querySelector('.shd-widget-actions-select');
+  sel1.value = 'update-task';
+  sel1.dispatchEvent('change');
+  const title1 = app1.main.querySelector('input[name="title"]');
+  title1.value = 'Renamed task A';
+  title1.dispatchEvent('input');
+  app1.main.querySelector('.shd-widget-actions-form').dispatchEvent({ type: 'submit', preventDefault() {} });
+  await flushMicrotasks();
+
+  assert.equal(calls1.length, 1);
+  const keyA = calls1[0].args.idempotency_key;
+  assert.equal(JSON.parse(sharedStorage.get('shd-widget-intent:tasks:update-task')).outcome, 'in_flight');
+
+  // 2. Reload while storage read throws
+  getItemThrows = true;
+  const calls2 = [];
+  const app2 = bootIntoEnv(makeFlakyEnv('ru'), async (name, args) => {
+    calls2.push({ name, args });
+    if (name === 'shd_lookup_task_receipt') {
+      return { structuredContent: { found: false } };
+    }
+    return {
+      structuredContent: {
+        ok: true,
+        owner_receipt: { owner_module: 'tasks', entity_id: 42, version: '2026-12-13T09:05:00Z', idempotency_key: args.idempotency_key },
+      },
+    };
+  });
+  app2.update(widgetPayload);
+  const sel2 = app2.main.querySelector('.shd-widget-actions-select');
+  sel2.value = 'update-task';
+  sel2.dispatchEvent('change');
+
+  const checkBtn = app2.main.querySelector('.shd-widget-actions-check-storage');
+  const retryBtn = app2.main.querySelector('.shd-widget-actions-retry');
+  const lookupBtn = app2.main.querySelector('.shd-widget-actions-lookup');
+  const submitBtn = app2.main.querySelector('.shd-widget-actions-submit');
+  assert.equal(checkBtn.hidden, false);
+  assert.equal(checkBtn.textContent, 'Проверить хранилище');
+  assert.equal(retryBtn.hidden, true);
+  assert.equal(lookupBtn.hidden, true);
+  assert.equal(submitBtn.hidden, true);
+
+  // 3. Restore storage access and click "Проверить хранилище" -> MUST be read-only (ZERO tools/call!)
+  getItemThrows = false;
+  checkBtn.click();
+  await flushMicrotasks();
+
+  assert.equal(calls2.length, 0, 'S.05: Check storage button MUST NOT invoke tools/call');
+  assert.equal(app2.getState().recoveryReadError, null);
+  assert.equal(app2.getState().intent?.outcome, 'uncertain');
+  assert.equal(app2.getState().intent?.idempotencyKey, keyA);
+  assert.equal(checkBtn.hidden, true, 'Check storage hides once storage is readable');
+  assert.equal(submitBtn.hidden, true, 'Normal submit remains hidden while uncertain');
+  assert.equal(lookupBtn.hidden, false, 'Find result must be available after storage check');
+  assert.equal(retryBtn.hidden, false, 'Explicit Retry must be available after storage check');
+  assert.equal(retryBtn.textContent, 'Повторить');
+
+  // Receipt panel must display object (42), version (2026-12-13T09:00:00Z), and key (keyA)
+  const receiptText = app2.main.querySelector('.shd-widget-actions-receipt').textContent;
+  assert.match(receiptText, /Объект: 42/);
+  assert.match(receiptText, /Версия: 2026-12-13T09:00:00Z/);
+  assert.match(receiptText, new RegExp(keyA));
+
+  // 4. Switch to another action and return -> still read-only, ZERO tools/call!
+  sel2.value = 'other-action';
+  sel2.dispatchEvent('change');
+  sel2.value = 'update-task';
+  sel2.dispatchEvent('change');
+  await flushMicrotasks();
+  assert.equal(calls2.length, 0, 'S.05: returning to action MUST NOT invoke tools/call');
+  assert.equal(app2.getState().intent?.outcome, 'uncertain');
+  assert.equal(app2.getState().intent?.idempotencyKey, keyA);
+
+  // 5. Explicit "Найти результат" invokes read-only receiptTool; explicit "Повторить" invokes write tool with exact keyA
+  lookupBtn.click();
+  await flushMicrotasks();
+  assert.equal(calls2.length, 1);
+  assert.equal(calls2[0].name, 'shd_lookup_task_receipt');
+  assert.equal(calls2[0].args.idempotency_key, keyA);
+  assert.equal(app2.getState().intent?.outcome, 'uncertain');
+
+  retryBtn.click();
+  await flushMicrotasks();
+  assert.equal(calls2.length, 2);
+  assert.equal(calls2[1].name, 'shd_update_task');
+  assert.equal(calls2[1].args.idempotency_key, keyA);
+  assert.equal(calls2[1].args.title, 'Renamed task A');
+  assert.equal(app2.getState().intent?.outcome, 'succeeded');
 });

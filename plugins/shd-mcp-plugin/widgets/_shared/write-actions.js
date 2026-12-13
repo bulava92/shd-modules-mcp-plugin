@@ -187,6 +187,31 @@
     return null;
   }
 
+  function extractTargetId(action, args) {
+    if (action) {
+      var targets = targetList(action);
+      for (var i = 0; i < targets.length; i += 1) {
+        var targetName = targets[i] && targets[i].name;
+        if (targetName && object(args) && args[targetName] !== undefined && args[targetName] !== null && String(args[targetName]).trim() !== '') {
+          return String(args[targetName]);
+        }
+      }
+    }
+    if (object(args)) {
+      var candidateKeys = ['entity_id', 'record_id', 'target_id', 'task_id', 'document_id', 'contract_id', 'booking_id', 'deal_id', 'lead_id', 'proposal_id', 'estimate_id', 'project_id', 'id'];
+      for (var j = 0; j < candidateKeys.length; j += 1) {
+        var key = candidateKeys[j];
+        if (args[key] !== undefined && args[key] !== null && String(args[key]).trim() !== '') {
+          return String(args[key]);
+        }
+      }
+    }
+    if (state.selected && state.selected.id !== undefined && state.selected.id !== null && String(state.selected.id).trim() !== '') {
+      return String(state.selected.id);
+    }
+    return null;
+  }
+
   function extractExpectedVersion(args) {
     if (!object(args)) return null;
     for (var index = 0; index < VERSION_KEYS.length; index += 1) {
@@ -528,6 +553,9 @@
     var retry = make('button', t('retry'), 'shd-widget-actions-retry');
     retry.type = 'button';
     retry.hidden = true;
+    var checkStorage = make('button', t('retryRecovery'), 'shd-widget-actions-check-storage');
+    checkStorage.type = 'button';
+    checkStorage.hidden = true;
     var lookup = make('button', t('findResult'), 'shd-widget-actions-lookup');
     lookup.type = 'button';
     lookup.hidden = true;
@@ -536,7 +564,7 @@
     newIntent.hidden = true;
     var cancel = make('button', t('cancel'), 'shd-widget-actions-cancel');
     cancel.type = 'button';
-    buttons.append(submit, retry, lookup, newIntent, cancel);
+    buttons.append(submit, checkStorage, retry, lookup, newIntent, cancel);
     panel.append(header, select, form, status, receipt, buttons);
     root.append(panel);
     elements = {
@@ -547,6 +575,7 @@
       status: status,
       receipt: receipt,
       submit: submit,
+      checkStorage: checkStorage,
       retry: retry,
       lookup: lookup,
       newIntent: newIntent,
@@ -589,6 +618,9 @@
     submit.addEventListener('click', function (event) {
       if (event && typeof event.preventDefault === 'function') event.preventDefault();
       submitAction({ mode: 'submit' });
+    });
+    checkStorage.addEventListener('click', function () {
+      checkStorageRecoveryAction();
     });
     retry.addEventListener('click', function () {
       submitAction({ mode: 'retry' });
@@ -674,7 +706,8 @@
     var parts = [];
     var rec = intent.receipt;
     if (rec && rec.owner) parts.push(t('receiptOwner') + ': ' + rec.owner);
-    if (rec && rec.resultId) parts.push(t('receiptResultId') + ': ' + rec.resultId);
+    var resultId = (rec && rec.resultId) || intent.targetId || extractTargetId(state.action, intent.args);
+    if (resultId) parts.push(t('receiptResultId') + ': ' + resultId);
     if (rec && rec.version) parts.push(t('receiptVersion') + ': ' + rec.version);
     else if (intent.expectedVersion) parts.push(t('receiptVersion') + ': ' + String(intent.expectedVersion.value));
     if (intent.idempotencyKey) parts.push(t('receiptKey') + ': ' + intent.idempotencyKey);
@@ -706,9 +739,14 @@
 
     elements.submit.hidden = !hasAction || isUncertain || hasRecoveryReadError;
     elements.cancel.hidden = !hasAction;
-    elements.retry.hidden = !(isUncertain || hasRecoveryReadError);
-    elements.retry.textContent = hasRecoveryReadError ? t('retryRecovery') : t('retry');
-    elements.lookup.hidden = !isUncertain;
+    if (elements.checkStorage) {
+      elements.checkStorage.hidden = !hasRecoveryReadError;
+      elements.checkStorage.textContent = t('retryRecovery');
+      elements.checkStorage.disabled = state.busy;
+    }
+    elements.retry.hidden = !isUncertain || hasRecoveryReadError;
+    elements.retry.textContent = t('retry');
+    elements.lookup.hidden = !isUncertain || hasRecoveryReadError;
     elements.newIntent.hidden = !(hasFinishedOrFailed || hasRecoveryReadError);
     elements.newIntent.textContent = isSucceeded ? t('createAnother') : t('newIntent');
 
@@ -860,9 +898,40 @@
     syncButtons();
   }
 
+  function checkStorageRecoveryAction() {
+    if (state.busy || !state.action) return;
+    var action = state.action;
+    var restored = readPersistedIntentResult(action.id);
+    if (restored.status === 'unreadable') {
+      state.recoveryReadError = restored.error;
+      state.intent = null;
+      setStatus(restored.error.message, 'uncertain');
+      renderReceipt();
+      syncButtons();
+      return;
+    }
+    state.recoveryReadError = null;
+    state.intent = restored.intent;
+    if (state.intent) {
+      if (object(state.intent.draftValues)) {
+        state.inputs = cloneValue(state.intent.draftValues);
+      }
+      if (state.intent.outcome === 'uncertain') {
+        state.status = { message: t('uncertainOutcome'), kind: 'uncertain' };
+      } else {
+        state.status = { message: '', kind: '' };
+      }
+      renderForm();
+      return;
+    }
+    state.status = { message: '', kind: '' };
+    renderForm();
+  }
+
   function resolveIntentForSubmit(action, mode) {
     var keyName = idempotencyKeyName(action);
     var key = storageKey(action.id);
+    var hadLoadedUncertain = Boolean(state.intent && state.intent.actionId === action.id && state.intent.outcome === 'uncertain');
     var active = null;
     if (state.intent && state.intent.actionId === action.id) {
       active = reconcileRestoredIntent(state.intent);
@@ -886,6 +955,10 @@
     if (mode === 'retry') {
       if (!active || active.outcome !== 'uncertain') {
         setStatus('', '');
+        return null;
+      }
+      if (!hadLoadedUncertain) {
+        setStatus(t('uncertainOutcome'), 'uncertain');
         return null;
       }
       return active;
@@ -923,6 +996,7 @@
       tool: action.tool,
       keyName: keyName,
       idempotencyKey: intentKey,
+      targetId: extractTargetId(action, pinnedArgs),
       expectedVersion: extractExpectedVersion(pinnedArgs),
       fingerprint: fingerprint,
       args: pinnedArgs,
