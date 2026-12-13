@@ -1,0 +1,5 @@
+interface:
+  display_name: SHD time tracking
+  short_description: Track timers, entries, timesheets, budgets, rates and billing handoffs
+policy:
+  allow_implicit_invocation: false

@@ -33,6 +33,37 @@ resource never authorizes a write.
 - AirBase Omni device actions: use shd-airbase-omni-agent; run only an exact registered action explicitly requested by the user.
 - Tasks, task projects, task status or task dates: use Tasks tools and the
   `shd-task-workflow` workflow.
+- Time tracking: independent domain (`shd-time-tracking` skill, prompt
+  `shd_time_tracking_daily_reconciliation`, resource
+  `shd://modules/time-tracking/guide`). Keep Time Tracking distinct from Tasks
+  (task entities/work reports; legacy Tasks MCP timer writes are unavailable),
+  HR (shifts/attendance; `shd_hr_workday_action` is opt-in and timer side
+  effects are separate — report `timer_warning` separately), and Finance
+  (invoices/payments; Time Tracking creates draft billing handoffs only after
+  preview). Use `preview_only=true` or read current state before destructive
+  timer/entry changes and require explicit confirmation (`confirm=true` when
+  required). After a lost response, report the unknown outcome and read current
+  state (`shd_get_time_tracking_state` / `shd_list_my_time_entries`). Never
+  propose or fabricate web/API-only actions (deleting budgets/rates, CSV export,
+  billing handoff history) or unsupported MCP fields on `shd_preview_time_billing`
+  / `shd_handoff_time_billing`; instead explain the boundary and direct the user
+  to `/time-tracking` (or `/p/{project}/time-tracking`) or canonical API v1. Do
+  not bypass a denial through Tasks, HR or Finance.
+- Project Client Cabinet: use `shd_client_cabinet_*` for authenticated account
+  tabs (`overview`, `tasks`, `schemes`, `documents`, `airbase`, `agents`,
+  `acceptance`, `finance`), settings, subscription, acceptance confirmation and
+  published field reports. Guest routes, binary file/resource downloads,
+  publisher preview modes, guest link management and field report evidence
+  images are web-only (`/p/{project}/client/*`, `/client-cabinet/*`); explain
+  the restriction instead of proposing MCP calls.
+- Home App: use `shd_home_app_*` and prompt `manage_home_app` for constructor
+  drafts, revisions, publication, gateway, member roles/permissions and
+  maintenance. Credential issuance, member creation and ownership admission are
+  web-only (`/p/{project}/integrations/app-home-agent/*`).
+- Automation: use `shd_automation_*` for event/action catalogs, rules,
+  validation, dry-run, revision diff, lifecycle status, runs, policy, audit and
+  event ingestion (`shd_automation_ingest_event`). Do not invent manifest-only
+  endpoints (`/events/dispatch`, `/rules/{rule}/revisions`).
 - Project files and paths: use Files tools and the shd-project-files workflow.
 - Allowlisted project source, database or service changes: use Project Edit tools and
   shd-project-edit; keep guarded writes separate from read-only repository inspection.
@@ -66,7 +97,10 @@ resource never authorizes a write.
   `shd-finance-crm` workflow; use project context for a high-level overview.
 - Finance reconciliation, balances, settlements or audit history:
   `shd-financial-account-audit`.
-- Proposals, estimates, quotes or estimate-document contracts:
+- Estimates: use `shd_*_estimate*` tools for estimate CRUD, revisions, sections,
+  lines, Excel import, AI extraction drafts, public links and handoffs to
+  Tasks/Finance/Documents; public guest viewing (`/estimates/public/{token}`) is
+  web-only. For proposals, quotes or document contracts, use
   `shd-estimate-management`.
 - Scheduling, event types, slots or bookings: `shd-event-positions`.
 - Wiki, notes, pages, revisions or note databases: `shd-wiki-management`.
@@ -75,8 +109,9 @@ resource never authorizes a write.
 - A multi-record change: use `shd-safe-bulk-change` before any mutation.
 
 Use `shd_capabilities` only when the available module or permission boundary is
-unclear. If a tool or module is unavailable, report that fact instead of
-falling back to an undocumented endpoint.
+unclear. If a tool, field or module is unavailable or web-only, never invent a
+command or silently drop requested parameters: clearly explain the restriction
+and give the safe web UI or canonical API v1 path from `references/module-map.md`.
 
 ## Read-first rule
 
