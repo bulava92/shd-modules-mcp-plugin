@@ -190,7 +190,6 @@ trait McpTasksAndDocumentsExecutionOperations
                 'shd_log_time_entry',
                 'shd_update_my_time_entry',
                 'shd_delete_my_time_entry',
-                'shd_find_time_operation',
                 'shd_create_task',
                 'shd_create_task_form',
                 'shd_update_task',
@@ -414,7 +413,6 @@ trait McpTasksAndDocumentsExecutionOperations
             'shd_log_time_entry',
             'shd_update_my_time_entry',
             'shd_delete_my_time_entry',
-            'shd_find_time_operation',
             'shd_upsert_timesheet_cell',
             'shd_submit_weekly_timesheet',
             'shd_set_my_activity_tracking',
@@ -426,7 +424,6 @@ trait McpTasksAndDocumentsExecutionOperations
             'shd_save_time_rate' => ['time-tracking.rates'],
             'shd_preview_time_billing',
             'shd_handoff_time_billing' => ['time-tracking.billing'],
-            'shd_list_billing_handoffs' => ['time-tracking.billing', 'time-tracking.reports'],
             'shd_hr_workday_action' => ['hr.self', 'time-tracking.read'],
             default => null,
         };
