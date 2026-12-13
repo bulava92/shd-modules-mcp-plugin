@@ -404,3 +404,177 @@ test('S.05/W.02: distinguishes domain conflict (409) and access denial (403) whi
   assert.equal(app.getState().intent.outcome, 'denied');
   assert.equal(app.main.querySelector('.shd-widget-actions-status').getAttribute('data-shd-outcome'), 'denied');
 });
+
+test('S.05: blocks initial submit when sessionStorage.setItem fails so no command fires without a persisted key', async () => {
+  const calls = [];
+  const source = await readFile(
+    new URL('../plugins/shd-mcp-plugin/widgets/_shared/write-actions.js', import.meta.url),
+    'utf8',
+  );
+  const env = createFakeDom({ lang: 'en' });
+  env.window.sessionStorage.setItem = () => {
+    const err = new Error('QuotaExceededError');
+    err.name = 'QuotaExceededError';
+    throw err;
+  };
+  env.window.openai = {
+    callTool: async (name, args) => {
+      calls.push({ name, args });
+      return { structuredContent: { ok: true } };
+    },
+  };
+  const context = vm.createContext({
+    window: env.window,
+    document: env.document,
+    URL,
+    Map,
+    Promise,
+    Error,
+    Number,
+    Boolean,
+    String,
+    Object,
+    Array,
+    JSON,
+    Date,
+    Math,
+    crypto: globalThis.crypto,
+    setTimeout,
+    clearTimeout,
+  });
+  vm.runInContext(source, context);
+
+  env.window.__SHD_WIDGET_ACTIONS_UPDATE__({
+    data: [{ id: 10, title: 'Original' }],
+    meta: {
+      widget: {
+        id: 'tasks',
+        actions: [
+          {
+            id: 'create-task',
+            tool: 'shd_create_task',
+            label: { en: 'Create task' },
+            idempotencyKey: true,
+            fields: [{ name: 'title', label: { en: 'Title' }, type: 'text', required: true }],
+          },
+        ],
+      },
+    },
+  });
+
+  const select = env.main.querySelector('.shd-widget-actions-select');
+  select.value = 'create-task';
+  select.dispatchEvent('change');
+
+  const titleInput = env.main.querySelector('input[name="title"]');
+  titleInput.value = 'Will be blocked';
+  titleInput.dispatchEvent('input');
+
+  const form = env.main.querySelector('.shd-widget-actions-form');
+  form.dispatchEvent({ type: 'submit', preventDefault() {} });
+  await flushMicrotasks();
+
+  assert.equal(calls.length, 0, 'tool must NOT be called when intent persistence fails');
+  assert.equal(env.main.querySelector('.shd-widget-actions-status').getAttribute('data-shd-outcome'), 'error');
+  assert.match(env.main.querySelector('.shd-widget-actions-status').textContent, /sessionStorage|tab storage/i);
+});
+
+test('S.05: switching action and returning preserves uncertain key & allows receipt lookup even if storage is cleared/full afterwards', async () => {
+  const calls = [];
+  let mode = 'timeout';
+  const app = await bootWidget({
+    callTool: async (name, args) => {
+      calls.push({ name, args });
+      if (mode === 'timeout') {
+        const err = new Error('Disconnect');
+        err.shdOutcome = 'uncertain';
+        throw err;
+      }
+      if (mode === 'receipt_found') {
+        return {
+          structuredContent: {
+            found: true,
+            owner_receipt: {
+              owner_module: 'tasks',
+              entity_id: 777,
+              version: '2026-12-13T11:00:00Z',
+              idempotency_key: args.idempotency_key,
+            },
+          },
+        };
+      }
+      return { structuredContent: { ok: true } };
+    },
+  });
+
+  app.update({
+    data: [{ id: 10, title: 'Original' }],
+    meta: {
+      widget: {
+        id: 'tasks',
+        actions: [
+          {
+            id: 'create-task',
+            tool: 'shd_create_task',
+            label: { en: 'Create task' },
+            idempotencyKey: true,
+            receiptTool: 'shd_lookup_task_receipt',
+            fields: [{ name: 'title', label: { en: 'Title' }, type: 'text', required: true }],
+          },
+          {
+            id: 'other-action',
+            tool: 'shd_other_action',
+            label: { en: 'Other action' },
+            idempotencyKey: true,
+            fields: [{ name: 'note', label: { en: 'Note' }, type: 'text' }],
+          },
+        ],
+      },
+    },
+  });
+
+  const select = app.main.querySelector('.shd-widget-actions-select');
+  select.value = 'create-task';
+  select.dispatchEvent('change');
+
+  const titleInput = app.main.querySelector('input[name="title"]');
+  titleInput.value = 'Switch test task';
+  titleInput.dispatchEvent('input');
+
+  app.main.querySelector('.shd-widget-actions-form').dispatchEvent({ type: 'submit', preventDefault() {} });
+  await flushMicrotasks();
+
+  assert.equal(calls.length, 1);
+  const originalKey = calls[0].args.idempotency_key;
+  assert.equal(app.getState().intent.outcome, 'uncertain');
+
+  // Now simulate storage becoming empty & unwritable before switching away and returning
+  app.window.sessionStorage.getItem = () => null;
+  app.window.sessionStorage.setItem = () => {
+    throw new Error('QuotaExceededError');
+  };
+
+  // Switch to another action and back
+  select.value = 'other-action';
+  select.dispatchEvent('change');
+  assert.equal(app.getState().action.id, 'other-action');
+  assert.equal(app.getState().intent, null);
+
+  select.value = 'create-task';
+  select.dispatchEvent('change');
+  assert.equal(app.getState().action.id, 'create-task');
+  assert.equal(app.getState().intent?.outcome, 'uncertain', 'uncertain intent must survive action switch');
+  assert.equal(app.getState().intent?.idempotencyKey, originalKey, 'original idempotency_key must be preserved on return');
+  assert.equal(app.main.querySelector('.shd-widget-actions-lookup').hidden, false);
+  assert.equal(app.main.querySelector('.shd-widget-actions-retry').hidden, false);
+  assert.equal(app.main.querySelector('.shd-widget-actions-status').getAttribute('data-shd-outcome'), 'uncertain');
+
+  // Verify receipt lookup uses the exact original key
+  mode = 'receipt_found';
+  app.main.querySelector('.shd-widget-actions-lookup').click();
+  await flushMicrotasks();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].name, 'shd_lookup_task_receipt');
+  assert.equal(calls[1].args.idempotency_key, originalKey);
+  assert.equal(app.getState().intent.outcome, 'succeeded');
+});

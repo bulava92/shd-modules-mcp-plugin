@@ -55,6 +55,7 @@
       receiptKey: 'Ключ',
       receiptDeliveries: 'Доставки',
       requestTimeout: 'Превышено время ожидания ответа.',
+      storageUnavailable: 'Не удалось сохранить ключ намерения в хранилище вкладки. Освободите sessionStorage и повторите отправку.',
     },
     en: {
       actions: 'Actions',
@@ -92,6 +93,7 @@
       receiptKey: 'Key',
       receiptDeliveries: 'Deliveries',
       requestTimeout: 'Request timed out.',
+      storageUnavailable: 'Could not persist the intent key in tab storage. Free up sessionStorage and try again.',
     },
   };
 
@@ -118,6 +120,7 @@
     lang: String(document.documentElement.lang || 'ru').toLowerCase().indexOf('ru') === 0 ? 'ru' : 'en',
   };
   var pending = new Map();
+  var intentsByAction = new Map();
   var nextRequestId = 1;
   var elements = {};
 
@@ -190,30 +193,57 @@
   }
 
   function persistIntent(intent) {
+    if (!intent || !intent.actionId) return false;
+    var key = storageKey(intent.actionId);
+    intentsByAction.set(key, cloneValue(intent));
     try {
-      if (typeof window === 'undefined' || !window.sessionStorage || !intent || !intent.actionId) return;
-      window.sessionStorage.setItem(storageKey(intent.actionId), JSON.stringify(intent));
+      if (typeof window === 'undefined' || !window.sessionStorage) return false;
+      var serialized = JSON.stringify(intent);
+      window.sessionStorage.setItem(key, serialized);
+      var verifiedRaw = window.sessionStorage.getItem(key);
+      if (!verifiedRaw) return false;
+      var verified = JSON.parse(verifiedRaw);
+      if (!object(verified) || verified.actionId !== intent.actionId) return false;
+      if (intent.idempotencyKey && verified.idempotencyKey !== intent.idempotencyKey) return false;
+      return true;
     } catch (error) {
-      // Ignore storage errors inside restricted iframes.
+      return false;
     }
   }
 
   function loadPersistedIntent(actionId) {
+    if (!actionId) return null;
+    var key = storageKey(actionId);
     try {
-      if (typeof window === 'undefined' || !window.sessionStorage || !actionId) return null;
-      var raw = window.sessionStorage.getItem(storageKey(actionId));
-      if (!raw) return null;
-      var parsed = JSON.parse(raw);
-      return object(parsed) && parsed.actionId === actionId ? parsed : null;
+      if (typeof window !== 'undefined' && window.sessionStorage) {
+        var raw = window.sessionStorage.getItem(key);
+        if (raw) {
+          var parsed = JSON.parse(raw);
+          if (object(parsed) && parsed.actionId === actionId) {
+            intentsByAction.set(key, cloneValue(parsed));
+            return parsed;
+          }
+        }
+      }
     } catch (error) {
-      return null;
+      // Fall back to in-memory intent map below.
     }
+    if (intentsByAction.has(key)) {
+      var cached = intentsByAction.get(key);
+      if (object(cached) && cached.actionId === actionId) {
+        return cloneValue(cached);
+      }
+    }
+    return null;
   }
 
   function clearPersistedIntent(actionId) {
+    if (!actionId) return;
+    var key = storageKey(actionId);
+    intentsByAction.delete(key);
     try {
-      if (typeof window === 'undefined' || !window.sessionStorage || !actionId) return;
-      window.sessionStorage.removeItem(storageKey(actionId));
+      if (typeof window === 'undefined' || !window.sessionStorage) return;
+      window.sessionStorage.removeItem(key);
     } catch (error) {
       // Ignore storage errors inside restricted iframes.
     }
@@ -479,10 +509,14 @@
       var selected = actionList().find(function (action) { return action.id === select.value; });
       state.action = selected || null;
       state.inputs = {};
-      state.status = { message: '', kind: '' };
       state.intent = selected ? loadPersistedIntent(selected.id) : null;
       if (state.intent && object(state.intent.draftValues)) {
         state.inputs = cloneValue(state.intent.draftValues);
+      }
+      if (state.intent && state.intent.outcome === 'uncertain') {
+        state.status = { message: t('uncertainOutcome'), kind: 'uncertain' };
+      } else {
+        state.status = { message: '', kind: '' };
       }
       renderForm();
     });
@@ -830,8 +864,16 @@
     intent.outcome = 'in_flight';
     intent.errorCode = null;
     intent.errorMessage = null;
+    var persisted = persistIntent(intent);
+    if (!persisted && mode === 'submit' && intent.idempotencyKey) {
+      clearPersistedIntent(action.id);
+      state.intent = null;
+      setStatus(t('storageUnavailable'), 'error');
+      renderReceipt();
+      syncButtons();
+      return;
+    }
     state.intent = intent;
-    persistIntent(intent);
 
     state.busy = true;
     syncButtons();
