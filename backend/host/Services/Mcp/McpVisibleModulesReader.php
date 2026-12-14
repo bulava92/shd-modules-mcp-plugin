@@ -72,6 +72,8 @@ final class McpVisibleModulesReader
         'hr',
         'training',
         'time-tracking',
+        'installed-assets',
+        'service-desk',
     ];
 
 
