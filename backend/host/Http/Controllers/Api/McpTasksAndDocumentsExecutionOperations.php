@@ -191,6 +191,7 @@ trait McpTasksAndDocumentsExecutionOperations
                 'shd_update_my_time_entry',
                 'shd_delete_my_time_entry',
                 'shd_create_task',
+                'shd_tasks_create_from_form',
                 'shd_create_task_form',
                 'shd_update_task',
                 'shd_update_task_status',
