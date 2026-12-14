@@ -413,7 +413,10 @@ class McpHttpController extends Controller
     public function prepareAiPanelToolContext(Request $request, ShdUser $user, string $module): bool
     {
         $module = trim($module);
-        if (! in_array($module, ['airbase', 'discussions', 'knowledge', 'notes', 'pdf-scheme-editor', 'scheme-editor-v2', 'logical-schemes', 'proposal', 'agents', 'backups'], true)) {
+        if ($module === 'proposals') {
+            $module = 'proposal';
+        }
+        if (! in_array($module, ['airbase', 'discussions', 'knowledge', 'notes', 'pdf-scheme-editor', 'scheme-editor-v2', 'logical-schemes', 'proposal', 'agents', 'backups', 'tasks', 'scheduling', 'estimates', 'time-tracking', 'automation'], true)) {
             return false;
         }
         $request->setUserResolver(static fn (): ShdUser => $user);
