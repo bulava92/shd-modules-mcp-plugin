@@ -27,6 +27,7 @@ final class McpVisibleModulesReader
         'finance',
         'crm',
         'tasks',
+        'commissioning',
         'scheduling',
         'calendar',
         'inventory',
