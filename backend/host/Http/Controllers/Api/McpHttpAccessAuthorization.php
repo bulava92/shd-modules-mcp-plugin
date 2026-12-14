@@ -182,7 +182,7 @@ trait McpHttpAccessAuthorization
         if ($module === 'airbase') {
             return app(AirBaseAccessService::class)->canAccessTransportForUser($user, $access, $subject);
         }
-        if (in_array($module, ['tasks', 'documents', 'hr', 'estimates', 'automation', 'time-tracking'], true)) {
+        if (in_array($module, ['tasks', 'documents', 'hr', 'estimates', 'automation', 'time-tracking', 'calendar'], true)) {
             return $this->canAccessCanonicalMcpModule($user, $module, $access, $subject);
         }
         if ($module === 'ai') {
@@ -298,6 +298,8 @@ trait McpHttpAccessAuthorization
             ['gitea', 'read'] => 'gitea.read',
             ['gitea', 'edit'] => 'gitea.manage',
             ['calls', 'read'], ['calls', 'edit'] => 'calls.join',
+            ['calendar', 'read'] => 'calendar.read',
+            ['calendar', 'edit'] => 'calendar.edit',
             ['repository-code', 'read'] => 'repository-code.read',
             ['repository-code', 'edit'] => 'repository-code.edit',
             ['projects-core', 'read'] => 'projects-core.read',

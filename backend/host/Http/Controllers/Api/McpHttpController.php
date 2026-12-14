@@ -416,7 +416,10 @@ class McpHttpController extends Controller
         if ($module === 'proposals') {
             $module = 'proposal';
         }
-        if (! in_array($module, ['airbase', 'discussions', 'knowledge', 'notes', 'pdf-scheme-editor', 'scheme-editor-v2', 'logical-schemes', 'proposal', 'agents', 'backups', 'tasks', 'scheduling', 'estimates', 'time-tracking', 'automation'], true)) {
+        if ($module === 'cal' || $module === 'calendar-agenda') {
+            $module = 'calendar';
+        }
+        if (! in_array($module, ['airbase', 'discussions', 'knowledge', 'notes', 'pdf-scheme-editor', 'scheme-editor-v2', 'logical-schemes', 'proposal', 'agents', 'backups', 'tasks', 'scheduling', 'calendar', 'estimates', 'time-tracking', 'automation'], true)) {
             return false;
         }
         $request->setUserResolver(static fn (): ShdUser => $user);
@@ -549,13 +552,13 @@ class McpHttpController extends Controller
         }
         $parts = explode(':', trim((string) ($parsed['path'] ?? ''), '/'));
         $module = array_shift($parts);
-        if (! in_array($module, ['notifications', 'tasks', 'crm', 'finance', 'documents', 'inventory', 'airbase', 'discussions', 'notes', 'agents', 'pdf-scheme-editor', 'scheduling', 'proposals'], true)) {
+        if (! in_array($module, ['notifications', 'tasks', 'crm', 'finance', 'documents', 'inventory', 'airbase', 'discussions', 'notes', 'agents', 'pdf-scheme-editor', 'scheduling', 'calendar', 'proposals'], true)) {
             return null;
         }
         if ($module === 'notifications' && $parts === []) {
             return ['module' => $module];
         }
-        if (in_array($module, ['discussions', 'agents', 'scheduling', 'proposals'], true) && $parts === []) {
+        if (in_array($module, ['discussions', 'agents', 'scheduling', 'calendar', 'proposals'], true) && $parts === []) {
             return ['module' => $module];
         }
         if ($module === 'notes' && count($parts) === 1 && ctype_digit($parts[0])) {

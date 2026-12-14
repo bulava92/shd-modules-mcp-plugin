@@ -402,6 +402,22 @@
         "Guest"
       ]
     },
+    "calendar-agenda": {
+      "ru": [
+        "Повестка календаря",
+        "События календаря и общие свободные слоты по дням.",
+        "Событие / слот",
+        "Время",
+        "Календарь"
+      ],
+      "en": [
+        "Calendar agenda",
+        "Calendar events and common free slots grouped by day.",
+        "Event / slot",
+        "Time",
+        "Calendar"
+      ]
+    },
     "acl-matrix": {
       "ru": [
         "ACL-матрица",
@@ -941,6 +957,23 @@
       "paths": [
         "data.bookings",
         "data.upcoming_bookings",
+        "data"
+      ],
+      "view": "calendar",
+      "sort": "asc"
+    },
+    "calendar-agenda": {
+      "listTool": "shd_list_calendar_events",
+      "listArgs": {
+        "limit": 100
+      },
+      "readTool": "shd_get_calendar_event",
+      "detailKey": "event_id",
+      "paths": [
+        "data.events",
+        "events",
+        "data.slots",
+        "slots",
         "data"
       ],
       "view": "calendar",

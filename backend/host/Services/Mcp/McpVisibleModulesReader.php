@@ -27,6 +27,7 @@ final class McpVisibleModulesReader
         'crm',
         'tasks',
         'scheduling',
+        'calendar',
         'inventory',
         'organizations',
         'notes',
