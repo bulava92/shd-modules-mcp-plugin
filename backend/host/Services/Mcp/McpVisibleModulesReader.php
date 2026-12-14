@@ -17,6 +17,7 @@ final class McpVisibleModulesReader
         'blog',
         'proposal',
         'proposals',
+        'quizzes',
         'ai',
         'airbase',
         'system-base',
