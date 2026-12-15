@@ -807,29 +807,11 @@ trait McpResourcesPromptsActions
         if ($tool === 'shd_list_document_notifications') {
             return 'notifications';
         }
-        if (str_starts_with($tool, 'shd_mail_')) {
-            return 'auth-profile';
-        }
-        if (str_starts_with($tool, 'shd_blog_')) {
-            return 'blog';
-        }
-        if (str_starts_with($tool, 'backups_')) {
-            return 'backups';
-        }
         if ($tool === 'shd_create_linked_discussion_topic') {
             return 'discussions';
         }
         if ($tool === 'shd_create_knowledge_draft_from_discussion') {
             return 'knowledge';
-        }
-        if (str_starts_with($tool, 'shd_project_edit_')) {
-            return 'project-edit';
-        }
-        if (str_starts_with($tool, 'shd_home_app_')) {
-            return 'home-app';
-        }
-        if (str_starts_with($tool, 'shd_repository_code_')) {
-            return 'repository-code';
         }
         if ($tool === 'shd_get_audit_history') {
             $argumentModule = strtolower(trim((string) ($arguments['module'] ?? '')));
@@ -925,6 +907,7 @@ trait McpResourcesPromptsActions
             'shd_delete_finance_project',
             'shd_list_finance_realtime_events',
             'shd_export_finance_document_pdf',
+            'shd_export_finance_csv',
         ], true)) {
             return 'finance';
         }
@@ -977,7 +960,14 @@ trait McpResourcesPromptsActions
             'shd_services_' => 'services',
             'shd_proposal_' => 'proposal',
             'shd_pdf_scheme_editor_' => 'pdf-scheme-editor',
+            'shd_mail_' => 'auth-profile',
+            'shd_blog_' => 'blog',
             'shd_backups_' => 'backups',
+            'backups_' => 'backups',
+            'shd_project_edit_' => 'project-edit',
+            'shd_home_app_' => 'home-app',
+            'shd_repository_code_' => 'repository-code',
+            'shd_panel_visualization_' => 'panel-visualization',
             'shd_logical_scheme_' => 'logical-schemes',
             'shd_list_logical_schemes' => 'logical-schemes',
             'shd_get_logical_scheme' => 'logical-schemes',

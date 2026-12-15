@@ -332,8 +332,8 @@ trait McpHttpAccessAuthorization
             ['pdf-scheme-editor', 'edit'] => 'pdf-scheme-editor.edit',
             ['scheme-editor-v2', 'read'] => 'scheme-editor-v2.view',
             ['scheme-editor-v2', 'edit'] => 'scheme-editor-v2.edit',
-            ['schemes', 'read'], ['logical-schemes', 'read'] => 'schemes.read',
-            ['schemes', 'edit'], ['logical-schemes', 'edit'] => 'schemes.edit',
+            ['schemes', 'read'], ['logical-schemes', 'read'], ['panel-visualization', 'read'] => 'schemes.read',
+            ['schemes', 'edit'], ['logical-schemes', 'edit'], ['panel-visualization', 'edit'] => 'schemes.edit',
             ['search', 'read'] => 'search.read',
             ['stickers', 'read'], ['stickers', 'edit'] => 'stickers.read',
             ['telegram', 'read'], ['telegram', 'edit'] => 'telegram.settings',
@@ -349,7 +349,7 @@ trait McpHttpAccessAuthorization
 
     private function mcpGenericProjectSubject(string $module, array $scope): mixed
     {
-        if (! in_array($module, ['agents', 'controller-integrations', 'alice', 'stations', 'homekit', 'home-app', 'grafana', 'voice-agent', 'pdf-scheme-editor', 'scheme-editor-v2', 'logical-schemes', 'projects-core', 'project-client-cabinet'], true)) {
+        if (! in_array($module, ['agents', 'controller-integrations', 'alice', 'stations', 'homekit', 'home-app', 'grafana', 'voice-agent', 'pdf-scheme-editor', 'scheme-editor-v2', 'logical-schemes', 'panel-visualization', 'projects-core', 'project-client-cabinet'], true)) {
             return null;
         }
 
