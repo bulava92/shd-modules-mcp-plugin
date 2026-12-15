@@ -958,11 +958,26 @@ trait McpResourcesPromptsActions
             'shd_respond_calendar_invite' => 'calendar',
             'shd_create_event_meeting_note' => 'calendar',
             'shd_log_calendar_events_to_time_tracking' => 'calendar',
+            'shd_open_calendar_event_discussion' => 'calendar',
+            'shd_attach_calendar_event_knowledge' => 'calendar',
             'shd_render_calendar_agenda_widget' => 'calendar',
+            'shd_service_desk_' => 'service-desk',
+            'shd_installed_assets_' => 'installed-assets',
+            'shd_quizzes_' => 'quizzes',
+            'shd_export_' => 'export',
+            'shd_transcription_' => 'transcription',
+            'shd_commissioning_' => 'commissioning',
+            'shd_procurement_' => 'procurement',
+            'shd_training_' => 'training',
+            'shd_client_cabinet_' => 'project-client-cabinet',
+            'shd_stickers_' => 'stickers',
+            'shd_search_index_diagnostics' => 'search',
+            'shd_get_telegram_assistant_settings' => 'telegram',
             'shd_service_' => 'services',
             'shd_services_' => 'services',
             'shd_proposal_' => 'proposal',
             'shd_pdf_scheme_editor_' => 'pdf-scheme-editor',
+            'shd_backups_' => 'backups',
             'shd_logical_scheme_' => 'logical-schemes',
             'shd_list_logical_schemes' => 'logical-schemes',
             'shd_get_logical_scheme' => 'logical-schemes',
@@ -989,6 +1004,17 @@ trait McpResourcesPromptsActions
                 return $module;
             }
         }
+        if (str_contains($tool, '_task_work_report')
+            || str_contains($tool, '_task_qc_')
+            || str_contains($tool, '_commissioning_')
+            || in_array($tool, ['shd_list_field_review_queue', 'shd_get_field_plan_fact_summary'], true)
+        ) {
+            return 'commissioning';
+        }
+        if (str_contains($tool, '_procurement_')) {
+            return 'procurement';
+        }
+
         // Tasks tools often also name a project (shd_get_task_project_meta,
         // shd_create_task_project, ...); the task token owns them, not projects-core.
         if (preg_match('/^shd_(?:[a-z0-9]+_)*tasks?(?:_|$)/', $tool) === 1) {
