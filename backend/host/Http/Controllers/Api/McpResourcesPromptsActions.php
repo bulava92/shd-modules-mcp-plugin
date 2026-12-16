@@ -114,7 +114,7 @@ trait McpResourcesPromptsActions
             $projectReferenceModule = 'tasks';
             $scopeModules[] = 'tasks';
         }
-        $controllerArgument = $this->mcpScopeArgument($arguments, ['controller', 'controller_id']);
+        $controllerArgument = strtolower(trim($tool)) === 'shd_agents_create_controller' ? ['present' => false, 'value' => ''] : $this->mcpScopeArgument($arguments, ['controller', 'controller_id']);
         $hasProjectArgument = $projectArgument['present'];
         $project = $projectArgument['value'];
         $unknownScopedContext = $entityScopeConflict;
