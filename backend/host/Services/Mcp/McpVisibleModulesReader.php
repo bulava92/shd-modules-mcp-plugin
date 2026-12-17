@@ -74,6 +74,7 @@ final class McpVisibleModulesReader
         'time-tracking',
         'installed-assets',
         'service-desk',
+        'secrets',
     ];
 
 
