@@ -94,12 +94,19 @@ trait McpResourcesPromptsActions
         }
         $isGiteaTool = str_contains($tool, 'gitea');
         // Finance settings use project_id for a standalone Finance row, not a
-        // ProjectRepo reference. Their canonical endpoints enforce finance.manage.
-        $isFinanceProjectSetting = in_array($tool, ['shd_save_finance_project', 'shd_delete_finance_project'], true);
+        // ProjectRepo reference. Docker Compose tools use project_id for the
+        // Compose stack identifier while passing the SHD project in `project`.
+        $ignoreProjectIdArgument = in_array($tool, [
+            'shd_save_finance_project',
+            'shd_delete_finance_project',
+            'shd_agents_docker_compose_status',
+            'shd_agents_docker_compose_validate',
+            'shd_agents_docker_compose_action',
+        ], true);
         $projectIds = $isGiteaTool
             ? []
             : $this->mcpScopeValues($arguments, [
-                ...($isFinanceProjectSetting ? [] : ['project_id']),
+                ...($ignoreProjectIdArgument ? [] : ['project_id']),
                 'project_ids',
                 'target_project_id',
                 'target_project_ids',

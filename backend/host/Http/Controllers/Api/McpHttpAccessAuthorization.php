@@ -816,6 +816,7 @@ trait McpHttpAccessAuthorization
             'shd_agents_docker_container_action' => ['function_id' => 'agents.remote_access', 'operation_class' => 'manage'],
             'shd_agents_docker_compose_list' => ['function_id' => 'agents.remote_access', 'operation_class' => 'read'],
             'shd_agents_docker_compose_status' => ['function_id' => 'agents.remote_access', 'operation_class' => 'read'],
+            'shd_agents_docker_compose_validate' => ['function_id' => 'agents.remote_access', 'operation_class' => 'read'],
             'shd_agents_docker_compose_job_status' => ['function_id' => 'agents.remote_access', 'operation_class' => 'read'],
             'shd_agents_docker_compose_action' => ['function_id' => 'agents.remote_access', 'operation_class' => 'manage'],
             'shd_agents_controller_network_tcp_probe' => ['function_id' => 'agents.diagnostics', 'operation_class' => 'manage'],
