@@ -198,6 +198,7 @@ trait McpHttpAccessAuthorization
             'training',
             'installed-assets',
             'service-desk',
+            'secrets',
         ], true)) {
             return $this->canAccessCanonicalMcpModule($user, $module, $access, $subject);
         }
@@ -617,6 +618,17 @@ trait McpHttpAccessAuthorization
                 'service-desk.manage',
                 'service-desk.sync',
                 'service-desk.handoff.retry',
+            ],
+            ['secrets', 'read'] => [
+                'secrets.read',
+                'secrets.reveal',
+                'secrets.write',
+                'secrets.export',
+                'secrets.admin',
+            ],
+            ['secrets', 'edit'] => [
+                'secrets.write',
+                'secrets.admin',
             ],
             default => [],
         };

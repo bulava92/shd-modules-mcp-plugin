@@ -951,6 +951,7 @@ trait McpResourcesPromptsActions
             'shd_attach_calendar_event_knowledge' => 'calendar',
             'shd_render_calendar_agenda_widget' => 'calendar',
             'shd_service_desk_' => 'service-desk',
+            'shd_secrets_' => 'secrets',
             'shd_monitoring_' => 'agents',
             'shd_installed_assets_' => 'installed-assets',
             'shd_quizzes_' => 'quizzes',
