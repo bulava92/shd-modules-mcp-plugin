@@ -158,7 +158,6 @@ trait McpResourcesPromptsActions
             'shd_update_controller_device_profile',
             'shd_get_controller_health',
             'shd_get_controller_system_health',
-            'shd_get_controller_source_zabbix_health',
             'shd_get_controller_expert_settings_schema',
             'shd_get_controller_expert_settings',
             'shd_update_controller_expert_settings',
