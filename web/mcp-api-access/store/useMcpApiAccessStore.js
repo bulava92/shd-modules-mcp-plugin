@@ -7,66 +7,6 @@ export const EXTERNAL_MODULE_KEYS = Object.freeze(['gitea', 'zulip', 'grafana'])
 
 const EXTERNAL_MODULE_SET = new Set(EXTERNAL_MODULE_KEYS);
 
-const MODULE_TRANSLATION_KEYS = Object.freeze({
-	blog: 'Mcp_Module_Blog',
-	ai: 'Mcp_Module_AiUsageLimits',
-	'transport-and-admin': 'Mcp_Module_TransportAdmin',
-	'auth-profile': 'Profile',
-	organizations: 'Common_Organizations',
-	agents: 'Common_Agents',
-	backups: 'Mcp_Module_ControllerBackups',
-	'controller-integrations': 'SystemMap_ControllerIntegrations',
-	'system-base': 'Common_Shared_D5F228DF2857',
-	airbase: 'Common_AirBase',
-	discussions: 'Common_Shared_EE333BBE07EE',
-	notes: 'Common_Notes',
-	knowledge: 'Common_Shared_9EBBF732B400',
-	notifications: 'Common_Notifications',
-	tasks: 'Common_Tasks',
-	proposal: 'Proposal_Title',
-	scheduling: 'SystemMap_Scheduling',
-	calendar: 'Calendar_Title',
-	finance: 'Common_Shared_C0C779E3D32E',
-	documents: 'Common_Documents',
-	'short-links': 'ShortLinks_Title',
-	inventory: 'Mcp_Module_Inventory',
-	crm: 'Common_CRM',
-	'project-edit': 'Mcp_Module_ProjectEdit',
-	'repository-code': 'Common_Shared_77B85DB45D1D',
-	'scheme-editor-v2': 'SystemMap_Schemes',
-	'panel-visualization': 'SystemMap_Schemes',
-	quizzes: 'Mcp_Module_Quizzes',
-	export: 'Mcp_Module_Export',
-	transcription: 'Mcp_Module_Transcription',
-	commissioning: 'Mcp_Module_Commissioning',
-	procurement: 'Mcp_Module_Procurement',
-	training: 'Mcp_Module_Training',
-	'installed-assets': 'Mcp_Module_InstalledAssets',
-	'service-desk': 'Mcp_Module_ServiceDesk',
-	'status-page': 'Mcp_Module_StatusPage',
-	gitea: 'SystemMap_Gitea',
-	zulip: 'Common_Shared_846CF5E0B23D',
-	grafana: 'Common_Shared_D31DE6484761',
-	'projects-core': 'Common_Projects',
-	files: 'Section_Files',
-	services: 'Common_Shared_8BB9E8B466FC',
-	realtime: 'Mcp_Module_Realtime',
-	shared: 'Mcp_Module_Shared',
-	alice: 'Mcp_Module_Alice',
-	homekit: 'Mcp_Module_HomeKit',
-	stations: 'Mcp_Module_Stations',
-	'voice-agent': 'Mcp_Module_VoiceAgent',
-	'home-app': 'Mcp_Module_HomeApp',
-	'analytics-hub': 'Mcp_Module_AnalyticsHub',
-	automation: 'Mcp_Module_Automation',
-	estimates: 'Mcp_Module_Estimates',
-	hr: 'Mcp_Module_Hr',
-	'time-tracking': 'Mcp_Module_TimeTracking',
-	'logical-schemes': 'Mcp_Module_LogicalSchemes',
-	stickers: 'Mcp_Module_Stickers',
-	calls: 'Calls_Title',
-});
-
 const ENDPOINT_DESCRIPTION_KEYS = Object.freeze({
 	blog: 'Mcp_Endpoint_Description_Blog',
 	'transport-and-admin': 'Mcp_Endpoint_Description_TransportAdmin',
@@ -204,6 +144,7 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 	const selectedEndpoint = ref('');
 	const selectedEndpointKey = ref('');
 	const moduleEndpoints = ref({});
+	const moduleLabels = ref({});
 
 	const server = reactive({
 		name: '',
@@ -276,6 +217,9 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 		moduleEndpoints.value = payload.module_endpoints && typeof payload.module_endpoints === 'object'
 			? { ...payload.module_endpoints }
 			: {};
+		moduleLabels.value = payload.module_labels && typeof payload.module_labels === 'object'
+			? { ...payload.module_labels }
+			: {};
 
 		if (payload.server && typeof payload.server === 'object') {
 			server.name = String(payload.server.name || '');
@@ -345,13 +289,7 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 	}
 
 	function moduleLabel(moduleKey) {
-		const translationKey = MODULE_TRANSLATION_KEYS[moduleKey];
-		if (!translationKey) return String(moduleKey || '');
-		const translated = t(translationKey);
-		if (translated && (translated !== translationKey || translationKey === 'Profile')) {
-			return translated;
-		}
-		return String(moduleKey || '');
+		return moduleLabels.value[moduleKey] || String(moduleKey || '');
 	}
 
 	function isPending(key) {

@@ -33,6 +33,73 @@ class McpAccessController extends Controller
 {
     private const DIAGNOSTIC_ACTIONS = ['ping', 'server/discover', 'tools/list', 'resources/list', 'resources/templates/list', 'prompts/list'];
 
+    /** Canonical i18n keys for MCP module labels (reusing existing shell/module/SystemMap keys without duplicates). */
+    private const MODULE_LABEL_KEYS = [
+        'blog' => 'Mcp_Module_Blog',
+        'ai' => 'Mcp_Module_AiUsageLimits',
+        'transport-and-admin' => 'Mcp_Module_TransportAdmin',
+        'auth-profile' => 'Profile',
+        'organizations' => 'Common_Organizations',
+        'agents' => 'Common_Agents',
+        'backups' => 'Mcp_Module_ControllerBackups',
+        'controller-integrations' => 'SystemMap_ControllerIntegrations',
+        'system-base' => 'Common_Shared_D5F228DF2857',
+        'airbase' => 'Common_AirBase',
+        'discussions' => 'Common_Shared_EE333BBE07EE',
+        'notes' => 'Common_Notes',
+        'knowledge' => 'Common_Shared_9EBBF732B400',
+        'notifications' => 'Common_Notifications',
+        'tasks' => 'Common_Tasks',
+        'proposal' => 'Proposal_Title',
+        'proposals' => 'Proposal_Title',
+        'scheduling' => 'SystemMap_Scheduling',
+        'calendar' => 'Calendar_Title',
+        'finance' => 'Common_Shared_C0C779E3D32E',
+        'documents' => 'Common_Documents',
+        'short-links' => 'ShortLinks_Title',
+        'inventory' => 'Mcp_Module_Inventory',
+        'crm' => 'Common_CRM',
+        'project-edit' => 'Mcp_Module_ProjectEdit',
+        'repository-code' => 'Common_Shared_77B85DB45D1D',
+        'pdf-scheme-editor' => 'Mcp_Module_PdfSchemeEditor',
+        'scheme-editor-v2' => 'SystemMap_Schemes',
+        'panel-visualization' => 'SystemMap_PanelVisualization',
+        'project-client-cabinet' => 'SystemMap_ProjectClientCabinet',
+        'quizzes' => 'Quizzes_Title',
+        'export' => 'Export_Title',
+        'transcription' => 'Transcription_Title',
+        'commissioning' => 'SystemMap_Commissioning',
+        'procurement' => 'Procurement_Title',
+        'training' => 'Training_Title',
+        'installed-assets' => 'InstalledAssets_Title',
+        'service-desk' => 'ServiceDesk_Title',
+        'search' => 'Common_Search',
+        'telegram' => 'Common_Telegram',
+        'secrets' => 'SystemMap_Secrets',
+        'status-page' => 'Mcp_Module_StatusPage',
+        'gitea' => 'SystemMap_Gitea',
+        'zulip' => 'Common_Shared_846CF5E0B23D',
+        'grafana' => 'Common_Shared_D31DE6484761',
+        'projects-core' => 'Common_Projects',
+        'files' => 'Section_Files',
+        'services' => 'Common_Shared_8BB9E8B466FC',
+        'realtime' => 'Mcp_Module_Realtime',
+        'shared' => 'Mcp_Module_Shared',
+        'alice' => 'Mcp_Module_Alice',
+        'homekit' => 'Mcp_Module_HomeKit',
+        'stations' => 'SystemMap_Stations',
+        'voice-agent' => 'SystemMap_VoiceAgent',
+        'home-app' => 'Mcp_Module_HomeApp',
+        'analytics-hub' => 'AnalyticsHub_Title',
+        'automation' => 'Automation_Title',
+        'estimates' => 'Estimates_Title',
+        'hr' => 'Hr_Title',
+        'time-tracking' => 'TimeTracking_Title',
+        'logical-schemes' => 'SystemMap_LogicalSchemes',
+        'stickers' => 'Mcp_Module_Stickers',
+        'calls' => 'Calls_Title',
+    ];
+
     public function show(Request $request, McpHttpController $mcpController): JsonResponse|View
     {
         $user = $this->userWithAccess($request, 'mcp.read');
@@ -90,6 +157,7 @@ class McpAccessController extends Controller
                 'logo_download_url' => route('mcp.access.logo'),
             ],
             'module_endpoints' => collect($capabilities['modules'])->mapWithKeys(fn (string $module) => [$module => $mcpPublicBase.'/'.$module.'/mcp'])->all(),
+            'module_labels' => $this->moduleLabels($capabilities),
             'server' => ['name' => 'shd-mcp', 'version' => '2.0.1', 'protocol' => ProtocolVersion::LATEST->value, 'compatible_protocols' => ProtocolVersion::serverSupported()],
             'transport' => ['type' => 'Laravel MCP Streamable HTTP', 'sessions' => false, 'sse' => false, 'protocol_header' => 'MCP-Protocol-Version'],
             'auth_methods' => ['OAuth 2.0 Authorization Code with PKCE', 'Authorization: Bearer'],
@@ -423,6 +491,33 @@ class McpAccessController extends Controller
             'prompts/list' => ['count' => count($result['prompts'] ?? [])],
             default => ['pong' => true],
         };
+    }
+
+    private function moduleLabels(array $capabilities): array
+    {
+        $modules = array_values(array_unique(array_merge(
+            array_map('strval', (array) ($capabilities['modules'] ?? [])),
+            array_map('strval', array_keys((array) ($capabilities['tool_groups'] ?? []))),
+        )));
+
+        $labels = [];
+        foreach ($modules as $module) {
+            if ($module === '') {
+                continue;
+            }
+            $key = self::MODULE_LABEL_KEYS[$module] ?? null;
+            if ($key === null) {
+                $labels[$module] = $module;
+
+                continue;
+            }
+            $translated = tr($key);
+            $labels[$module] = ($translated !== '' && ($translated !== $key || $key === 'Profile'))
+                ? $translated
+                : $module;
+        }
+
+        return $labels;
     }
 
     private function activity(): SystemActivityLogService
