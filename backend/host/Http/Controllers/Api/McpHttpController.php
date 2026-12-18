@@ -621,6 +621,86 @@ class McpHttpController extends Controller
             && in_array($payload->method, ['initialize', 'notifications/initialized', 'tools/list'], true);
     }
 
+    /**
+     * The preview UID may write this ingress directory to manage its sockets.
+     * Sticky ownership is therefore required before trusting a root-owned name.
+     *
+     * @param array<string|int, int>|false $run
+     * @param array<string|int, int>|false $ingress
+     * @param array<string|int, int>|false $socket
+     */
+    private function previewCatalogStatePathTrusted(array|false $run, array|false $ingress, array|false $socket): bool
+    {
+        return $run !== false && $run['uid'] === 0 && ($run['mode'] & 0170022) === 0040000
+            && $ingress !== false && $ingress['uid'] === 0 && ($ingress['mode'] & 0170002) === 0040000
+            && ($ingress['mode'] & 01000) !== 0
+            && $socket !== false && $socket['uid'] === 0 && ($socket['mode'] & 0170002) === 0140000;
+    }
+
+    private function previewCatalogStateReplyActive(string $reply): bool
+    {
+        return $reply === "{\"active\":true}\n";
+    }
+
+    private function previewCatalogStateActive(string $generation): bool
+    {
+        // Never let a request, APP_URL, or a credential choose the socket path.
+        $socket = '/run/preview-ingress/mcp-catalog-state.sock';
+        clearstatcache(true);
+        if (! $this->previewCatalogStatePathTrusted(@lstat('/run'), @lstat(dirname($socket)), @lstat($socket))) {
+            return false;
+        }
+        $deadline = hrtime(true) + 800_000_000;
+        $stream = @stream_socket_client('unix://'.$socket, $errno, $error, 0.8, STREAM_CLIENT_CONNECT);
+        if (! is_resource($stream)) {
+            return false;
+        }
+
+        try {
+            if (! stream_set_blocking($stream, false)) {
+                return false;
+            }
+            $frame = json_encode(['generation' => $generation], JSON_THROW_ON_ERROR)."\n";
+            $sent = 0;
+            $reply = '';
+            while (true) {
+                $remaining = $deadline - hrtime(true);
+                if ($remaining < 1_000) {
+                    return false;
+                }
+                $read = $sent === strlen($frame) ? [$stream] : [];
+                $write = $sent < strlen($frame) ? [$stream] : [];
+                $except = null;
+                $ready = @stream_select($read, $write, $except, intdiv($remaining, 1_000_000_000), intdiv($remaining % 1_000_000_000, 1000));
+                if ($ready === false || $ready === 0) {
+                    return false;
+                }
+                if ($write !== []) {
+                    $n = @fwrite($stream, substr($frame, $sent));
+                    if ($n === false || $n === 0) {
+                        return false;
+                    }
+                    $sent += $n;
+                }
+                if ($read !== []) {
+                    $chunk = @fread($stream, 32);
+                    if ($chunk === false || $chunk === '') {
+                        return false;
+                    }
+                    $reply .= $chunk;
+                    if (str_contains($reply, "\n")) {
+                        return $this->previewCatalogStateReplyActive($reply);
+                    }
+                    if (strlen($reply) >= 32) {
+                        return false;
+                    }
+                }
+            }
+        } finally {
+            fclose($stream);
+        }
+    }
+
     private function isValidMcpToken(
         string $given,
         string $module = '',
@@ -631,7 +711,7 @@ class McpHttpController extends Controller
             if (! $this->previewCatalogRequestAllowed(request(), $given, $module, $identityOnly)) {
                 return false;
             }
-            return $this->isValidOauthAccessToken($given, $module, $touchLastUsed, false, true);
+            return $this->isValidOauthAccessToken($given, $module, false, false, true);
         }
 
         $staticToken = trim((string) config('shd.mcp_access_token', ''));
@@ -743,6 +823,11 @@ class McpHttpController extends Controller
                 'reason' => ! $token ? 'token_not_found' : (! $token->user ? 'user_not_found' : 'scope_missing'),
             ]);
 
+            return false;
+        }
+        // Consult the root authority only for a matching row, before attaching an
+        // organization, OAuth scope, or authenticated identity to this request.
+        if ($previewCatalog && ! $this->previewCatalogStateActive((string) getenv('SHD_PREVIEW_HEADLESS_GENERATION'))) {
             return false;
         }
         if (! $this->bindTokenOrganization(request(), $token->user, (int) $token->organization_id)) {

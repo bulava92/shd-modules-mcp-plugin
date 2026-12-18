@@ -67,5 +67,46 @@ namespace {
     $cfg['app.url']='https://dev-pm.shd.guru';$test('ordinary DEV host',false);
     $cfg['app.url']='https://mcp904-synthetic.preview.shd.guru/';
     $test('trailing slash fails closed',false);
+    $klass = new \ReflectionClass($controller);
+    $trust = $klass->getMethod('previewCatalogStatePathTrusted');
+    $reply = $klass->getMethod('previewCatalogStateReplyActive');
+    $live = $klass->getMethod('previewCatalogStateActive');
+    $check = static function (string $label, bool $actual, bool $expected) use (&$count): void {
+        if ($actual !== $expected) { fwrite(STDERR, "FAIL $label\n"); exit(1); }
+        $count++;
+    };
+    $run = ['uid'=>0,'mode'=>0040755];
+    $ingress = ['uid'=>0,'mode'=>0043775];
+    $socket = ['uid'=>0,'mode'=>0140660];
+    foreach ([
+        ['root socket and sticky ingress', $run, $ingress, $socket, true],
+        ['missing socket', $run, $ingress, false, false],
+        ['missing ingress', $run, false, $socket, false],
+        ['untrusted run', ['uid'=>1000,'mode'=>0040755], $ingress, $socket, false],
+        ['group writable run', ['uid'=>0,'mode'=>0040775], $ingress, $socket, false],
+        ['current ingress without sticky bit', $run, ['uid'=>0,'mode'=>0042775], $socket, false],
+        ['world writable ingress', $run, ['uid'=>0,'mode'=>0043777], $socket, false],
+        ['non-root ingress', $run, ['uid'=>1000,'mode'=>0043775], $socket, false],
+        ['non-root socket', $run, $ingress, ['uid'=>1000,'mode'=>0140660], false],
+        ['world writable socket', $run, $ingress, ['uid'=>0,'mode'=>0140662], false],
+        ['socket symlink', $run, $ingress, ['uid'=>0,'mode'=>0120777], false],
+        ['regular file', $run, $ingress, ['uid'=>0,'mode'=>0100644], false],
+    ] as [$label, $runInfo, $ingressInfo, $socketInfo, $expected]) {
+        $check($label, $trust->invoke($controller, $runInfo, $ingressInfo, $socketInfo), $expected);
+    }
+    foreach ([
+        ["{\"active\":true}\n", true], ["{\"active\":false}\n", false],
+        ['{"active":true}', false], ["not-json\n", false], ["{\"active\":1}\n", false],
+        ["{\"active\":true}\n{\"active\":false}\n", false], ['', false],
+    ] as [$frame,$expected]) {
+        $check('reply framing', $reply->invoke($controller, $frame), $expected);
+    }
+    if (getenv('SHD_PREVIEW_CONTRACT_MISSING_RUN') === '1') {
+        $check('live probe with absent private socket', $live->invoke($controller, $generation), false);
+    }
+    $fixture = getenv('SHD_PREVIEW_CONTRACT_SOCKET_EXPECT');
+    if (in_array($fixture, ['0', '1'], true)) {
+        $check('live isolated fixture IPC', $live->invoke($controller, $generation), $fixture === '1');
+    }
     echo "PASS $count isolated transport guard cases\n";
 }
