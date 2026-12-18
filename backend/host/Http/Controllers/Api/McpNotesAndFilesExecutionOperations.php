@@ -413,6 +413,7 @@ trait McpNotesAndFilesExecutionOperations
 
         return match ($tool) {
             'shd_list_files',
+            'shd_search_files',
             'shd_list_file_collections',
             'shd_get_file_link',
             'shd_get_file_metadata',
