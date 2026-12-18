@@ -6,7 +6,10 @@ namespace App\Mcp;
 
 use App\Mcp\Catalog\NativeCatalog;
 use App\Mcp\Catalog\NativeCatalogResourceTemplate;
+use App\Mcp\Catalog\NativeTool;
+use Illuminate\Http\Request;
 use Laravel\Mcp\Server;
+use Laravel\Mcp\Server\Resource;
 use Laravel\Mcp\Server\ServerContext;
 use Laravel\Mcp\Transport\JsonRpcRequest;
 use Laravel\Mcp\Transport\JsonRpcResponse;
@@ -44,36 +47,104 @@ MARKDOWN;
 
         $catalog = app(NativeCatalog::class);
         $request = request();
+        $method = $request->input('method');
+        $method = is_string($method) ? $method : '';
 
-        $this->tools = $catalog->toolsForRequest($request);
+        switch ($method) {
+            case 'tools/call':
+                $this->tools = $this->resolveCalledTools($catalog, $request);
+                $this->resources = [];
+                $this->prompts = [];
+                break;
+
+            case 'tools/list':
+                $this->tools = $catalog->toolsForRequest($request);
+                $this->resources = [];
+                $this->prompts = [];
+                break;
+
+            case 'resources/list':
+            case 'resources/templates/list':
+                $this->tools = [];
+                $this->resources = $catalog->resourcesForRequest($request);
+                $this->prompts = [];
+                break;
+
+            case 'resources/read':
+                $this->tools = [];
+                $this->resources = $this->resolveReadResources($catalog, $request);
+                $this->prompts = [];
+                break;
+
+            case 'prompts/list':
+            case 'prompts/get':
+                $this->tools = [];
+                $this->resources = [];
+                $this->prompts = $catalog->promptsForRequest($request);
+                break;
+
+            case 'initialize':
+            case 'server/discover':
+            case 'ping':
+                // Capabilities are static on Server except UI extension detection from resources.
+                $this->tools = [];
+                $this->resources = $method === 'ping' ? [] : $catalog->resourcesForRequest($request);
+                $this->prompts = [];
+                break;
+
+            default:
+                $this->tools = $catalog->toolsForRequest($request);
+                $this->resources = $catalog->resourcesForRequest($request);
+                $this->prompts = $catalog->promptsForRequest($request);
+                break;
+        }
+    }
+
+    /** @return list<NativeTool> */
+    private function resolveCalledTools(NativeCatalog $catalog, Request $request): array
+    {
+        $name = $request->input('params.name');
+        if (! is_string($name) || $name === '') {
+            return [];
+        }
+
+        $tool = $catalog->tool($name, $request);
+        if ($tool !== null) {
+            return [$tool];
+        }
+
         // A direct call may address a project in a different permitted organization.
         // Discovery remains scoped to the selected organization; execution is rechecked.
-        if ($request->input('method') === 'tools/call'
-            && trim((string) $request->attributes->get('mcp_module', '')) !== '') {
-            $name = $request->input('params.name');
+        if (trim((string) $request->attributes->get('mcp_module', '')) !== '') {
             $arguments = $request->input('params.arguments', []);
-            if (is_string($name) && is_array($arguments) && ! array_is_list($arguments)) {
+            if (is_array($arguments) && ! array_is_list($arguments)) {
                 $tool = $catalog->accessibleTool($name, $request, $arguments);
-                if ($tool !== null && ! collect($this->tools)->contains(fn ($registered) => $registered->name() === $name)) {
-                    $this->tools[] = $tool;
+                if ($tool !== null) {
+                    return [$tool];
                 }
             }
         }
-        $this->resources = $catalog->resourcesForRequest($request);
-        if ($request->input('method') === 'resources/read') {
-            $uri = $request->input('params.uri');
-            if (is_string($uri) && str_starts_with($uri, 'shd://grafana/projects/')) {
-                foreach ($catalog->resources() as $resource) {
-                    if ($resource instanceof NativeCatalogResourceTemplate
-                        && $resource->uriTemplate()->match($uri) !== null
-                        && $resource->isAccessibleForUri($request, $uri)
-                        && ! collect($this->resources)->contains(fn ($registered) => $registered->name() === $resource->name())) {
-                        $this->resources[] = $resource;
-                    }
+
+        return [];
+    }
+
+    /** @return list<Resource> */
+    private function resolveReadResources(NativeCatalog $catalog, Request $request): array
+    {
+        $resources = $catalog->resourcesForRequest($request);
+        $uri = $request->input('params.uri');
+        if (is_string($uri) && str_starts_with($uri, 'shd://grafana/projects/')) {
+            foreach ($catalog->resources() as $resource) {
+                if ($resource instanceof NativeCatalogResourceTemplate
+                    && $resource->uriTemplate()->match($uri) !== null
+                    && $resource->isAccessibleForUri($request, $uri)
+                    && ! collect($resources)->contains(fn ($registered) => $registered->name() === $resource->name())) {
+                    $resources[] = $resource;
                 }
             }
         }
-        $this->prompts = $catalog->promptsForRequest($request);
+
+        return $resources;
     }
 
     protected function send(JsonRpcResponse $response, ServerContext $context, ?JsonRpcRequest $request = null): void
