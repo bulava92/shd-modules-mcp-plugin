@@ -75,6 +75,7 @@ final class McpVisibleModulesReader
         'installed-assets',
         'service-desk',
         'secrets',
+        'mail',
     ];
 
 
