@@ -182,6 +182,10 @@ trait McpHttpAccessAuthorization
         if ($module === 'airbase') {
             return app(AirBaseAccessService::class)->canAccessTransportForUser($user, $access, $subject);
         }
+        if ($module === 'mail') {
+            return class_exists(\App\Services\Mail\MailAccessService::class)
+                && app(\App\Services\Mail\MailAccessService::class)->allowsNavigation($user, request());
+        }
         if (in_array($module, [
             'tasks',
             'documents',

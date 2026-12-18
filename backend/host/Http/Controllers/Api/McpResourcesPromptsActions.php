@@ -786,7 +786,7 @@ trait McpResourcesPromptsActions
             'shd_services_' => 'services',
             'shd_proposal_' => 'proposal',
             'shd_pdf_scheme_editor_' => 'pdf-scheme-editor',
-            'shd_mail_' => 'auth-profile',
+            'shd_mail_' => 'mail',
             'shd_blog_' => 'blog',
             'shd_backups_' => 'backups',
             'backups_' => 'backups',

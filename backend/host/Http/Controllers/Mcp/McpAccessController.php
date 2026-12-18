@@ -98,6 +98,7 @@ class McpAccessController extends Controller
         'logical-schemes' => 'SystemMap_LogicalSchemes',
         'stickers' => 'Mcp_Module_Stickers',
         'calls' => 'Calls_Title',
+        'mail' => 'Mail_Title',
     ];
 
     public function show(Request $request, McpHttpController $mcpController): JsonResponse|View
