@@ -1200,7 +1200,7 @@ trait McpResourcesPromptsActions
     private function auditUserForToken(string $given, string $module): ?ShdUser
     {
         // Preview catalog tokens are only accepted by the shared transport gate.
-        if (str_starts_with($given, 'mcppv_')) {
+        if (str_starts_with($given, 'mcppv_') || str_starts_with($given, 'mcpps_')) {
             return null;
         }
 

@@ -24,6 +24,8 @@ use App\Services\Notes\NoteAccessService;
 use App\Services\Organizations\CurrentOrganizationResolver;
 use App\Services\Organizations\OrganizationModuleAccess;
 use App\Services\Access\ProjectEditMcpAccessService;
+use App\Services\Mcp\PreviewFixtureSmokePolicy;
+use App\Services\Mcp\PreviewFixtureSmokeRuntime;
 use App\Services\Auth\TwoFactorService;
 use App\Services\Proposals\ProposalAccessService;
 use App\Services\Scheduling\SchedulingAccessService;
@@ -644,8 +646,13 @@ class McpHttpController extends Controller
 
     private function previewCatalogStateActive(string $generation): bool
     {
-        // Never let a request, APP_URL, or a credential choose the socket path.
-        $socket = '/run/preview-ingress/mcp-catalog-state.sock';
+        return $this->previewLeaseStateActive($generation, false);
+    }
+
+    private function previewLeaseStateActive(string $generation, bool $fixtureSmoke): bool
+    {
+        // Both choices are static and come from dedicated transport code; never an HTTP argument.
+        $socket = $fixtureSmoke ? '/run/preview-ingress/mcp-fixture-smoke-state.sock' : '/run/preview-ingress/mcp-catalog-state.sock';
         clearstatcache(true);
         if (! $this->previewCatalogStatePathTrusted(@lstat('/run'), @lstat(dirname($socket)), @lstat($socket))) {
             return false;
@@ -701,12 +708,54 @@ class McpHttpController extends Controller
         }
     }
 
+    private function isValidPreviewFixtureSmokeToken(string $given, string $module, bool $identityOnly): bool
+    {
+        if ($identityOnly || $module !== '' || preg_match('/\Amcpps_[A-Za-z0-9_-]{43}\z/D', $given) !== 1) {
+            return false;
+        }
+        try {
+            $entry = PreviewFixtureSmokeRuntime::load();
+            $request = request();
+            if ($entry === null || ! $request->isJson()) {
+                return false;
+            }
+            [$policy, $fixture] = $entry;
+            if (! $policy->permits(
+                (string) $request->getContent(), $request->getSchemeAndHttpHost(), $request->getPathInfo(),
+                $request->getMethod(), (string) $request->route()?->getName(), (string) $request->getQueryString(),
+                $request->header('X-Organization-Id'), (string) config('app.env'), $fixture['generation'],
+                getenv('SHD_PREVIEW_ISOLATED') === '1',
+            ) || ! $this->previewLeaseStateActive($fixture['generation'], true)) {
+                return false;
+            }
+            $token = PreviewFixtureSmokeRuntime::lease($given, $policy, $fixture);
+            if (! $token || ! $token->user
+                || ! $this->previewLeaseStateActive($fixture['generation'], true)
+                || ! $this->bindTokenOrganization($request, $token->user, (int) $token->organization_id)) {
+                return false;
+            }
+            $this->validatedOauthScope = ' '.PreviewFixtureSmokePolicy::SCOPE.' ';
+            if (! $this->userCanReadMcp($token->user)) {
+                $this->mcpTokenAccessDenied = true;
+                return false;
+            }
+            $this->validatedMcpUser = $token->user;
+            return true;
+        } catch (\Throwable) {
+            // No raw error, credentials or private rows may be logged here.
+            return false;
+        }
+    }
+
     private function isValidMcpToken(
         string $given,
         string $module = '',
         bool $touchLastUsed = true,
         bool $identityOnly = false,
     ): bool {
+        if (str_starts_with($given, PreviewFixtureSmokePolicy::PREFIX)) {
+            return $this->isValidPreviewFixtureSmokeToken($given, $module, $identityOnly);
+        }
         if (str_starts_with($given, 'mcppv_')) {
             if (! $this->previewCatalogRequestAllowed(request(), $given, $module, $identityOnly)) {
                 return false;

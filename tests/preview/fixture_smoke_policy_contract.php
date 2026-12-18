@@ -8,22 +8,20 @@ $check=static function(bool $expected, bool $actual, string $case) use (&$count)
     if ($expected !== $actual) throw new RuntimeException('Fixture-only smoke policy failed: '.$case);
 };
 $gen=str_repeat('f',32);
-$f=['name'=>'mcp904-synthetic','organization_id'=>20,'actor_id'=>30,'project_id'=>40,'notes_space_id'=>50,
+$f=['name'=>'mcp904-synthetic','organization_id'=>20,'actor_id'=>30,'project_id'=>40,
     'project_code'=>'mcp904-smoke-'.$gen,'generation'=>$gen];
 $p=PreviewFixtureSmokePolicy::fromTrustedFixture($f);
 $check(true,$p!==null,'fixed fixture');
-foreach (['organization_id'=>1,'actor_id'=>1,'project_id'=>0,'notes_space_id'=>0,'name'=>'other-preview','project_code'=>'real-project',
+foreach (['organization_id'=>1,'actor_id'=>1,'project_id'=>0,'name'=>'other-preview','project_code'=>'real-project',
     'generation'=>str_repeat('x',32)] as $k=>$v) {
     $check(false,PreviewFixtureSmokePolicy::fromTrustedFixture(array_replace($f,[$k=>$v]))!==null,'fixture '.$k);
 }
 $check(false,PreviewFixtureSmokePolicy::fromTrustedFixture($f+['scope'=>'write'])!==null,'unknown fixture key');
-$proof=$f+['project_organization_id'=>20,'notes_space_organization_id'=>20,'notes_space_project_code'=>$f['project_code'],
-    'project_code_match_count'=>1,'notes_space_code_match_count'=>1,'actor_fixture_origin_verified'=>true,
-    'project_fixture_origin_verified'=>true,'notes_fixture_origin_verified'=>true,'notes_registration_verified'=>true];
+$proof=$f+['project_organization_id'=>20,'project_code_match_count'=>1,
+    'actor_fixture_origin_verified'=>true,'project_fixture_origin_verified'=>true];
 $check(true,$p->matchesPrivateRows($proof),'genuine synthetic private rows');
-foreach (['project_code_match_count'=>2,'notes_space_code_match_count'=>2,'project_organization_id'=>91,
-    'notes_space_organization_id'=>91,'notes_space_project_code'=>'foreign','project_fixture_origin_verified'=>false,
-    'notes_fixture_origin_verified'=>false,'actor_fixture_origin_verified'=>false,'notes_registration_verified'=>false] as $k=>$v) {
+foreach (['project_code_match_count'=>2,'project_organization_id'=>91,
+    'project_fixture_origin_verified'=>false,'actor_fixture_origin_verified'=>false] as $k=>$v) {
     $check(false,$p->matchesPrivateRows(array_replace($proof,[$k=>$v])),'row '.$k);
 }
 $b='mcpps_'.str_repeat('E',43);
@@ -48,7 +46,7 @@ $admit=static fn(string $body,array $override=[]):bool=>$p->permits($body,...arr
 $proj=$call('shd_get_project',['project_code'=>$f['project_code']]);
 $note=$call('shd_list_note_quick_notes',['project_code'=>$f['project_code'],'module'=>'notes']);
 $check(true,$admit($proj),'exact project read');
-$check(true,$admit($note),'exact Notes read');
+$check(false,$admit($note),'Notes belongs to a different canonical audience and is out of scope');
 $check(true,$admit('{"jsonrpc":"2.0","method":"notifications/initialized"}'),'protocol acknowledgement');
 $check(true,$admit('{"jsonrpc":"2.0","method":"initialize","id":1,"params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"shd-preview-fixture-smoke","version":"1"}}}'),'protocol handshake');
 foreach (['origin'=>'https://dev-pm.shd.guru','path'=>'/notes/mcp','method'=>'GET','route'=>'mcp.module',
@@ -70,5 +68,19 @@ foreach ([
     " ".$proj, str_repeat(' ',2049).$proj,
 ] as $i=>$request) {
     $check(false,$admit($request),'ordinary rejection '.$i);
+}
+require __DIR__.'/../../backend/host/Services/Mcp/PreviewFixtureSmokeRuntime.php';
+$runtime = \App\Services\Mcp\PreviewFixtureSmokeRuntime::class;
+$run=['uid'=>0,'mode'=>0040755]; $ingress=['uid'=>0,'mode'=>0043775]; $file=['uid'=>0,'mode'=>0100644];
+$check(true,$runtime::manifestPathTrusted($run,$ingress,$file),'root sticky manifest');
+foreach ([false,['uid'=>1000,'mode'=>0100644],['uid'=>0,'mode'=>0100664],['uid'=>0,'mode'=>0120644]] as $bad) {
+    $check(false,$runtime::manifestPathTrusted($run,$ingress,$bad),'invalid manifest ownership or type');
+}
+$check(false,$runtime::manifestPathTrusted($run,['uid'=>0,'mode'=>0042775],$file),'sticky flag required');
+$private='mcp904-synthetic-'.$gen;
+$mysql=['driver'=>'mysql','host'=>'localhost','database'=>'preview','username'=>'preview_owner','unix_socket'=>'/var/lib/mysql/'.$private.'/mysql.sock'];
+$check(true,$runtime::safeDatabaseConfig($f,$mysql),'exact private Projects database connection');
+foreach (['url'=>'mysql://shared-db','database'=>'laravel','unix_socket'=>'/run/mysqld/mysqld.sock','host'=>'shared','read'=>[],'write'=>[]] as $key=>$bad) {
+    $check(false,$runtime::safeDatabaseConfig($f,array_replace($mysql,[$key=>$bad])),'deny shared MySQL '.$key);
 }
 echo 'PASS '.$count." fixture-bound smoke policy cases (offline; no HTTP, DB or transport wiring)\n";

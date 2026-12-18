@@ -104,9 +104,19 @@ namespace {
     if (getenv('SHD_PREVIEW_CONTRACT_MISSING_RUN') === '1') {
         $check('live probe with absent private socket', $live->invoke($controller, $generation), false);
     }
+    require __DIR__.'/../../backend/host/Services/Mcp/PreviewFixtureSmokePolicy.php';
+    require __DIR__.'/../../backend/host/Services/Mcp/PreviewFixtureSmokeRuntime.php';
+    $reserved = $klass->getMethod('isValidPreviewFixtureSmokeToken');
+    $check('reserved fixture bearer no manifest', $reserved->invoke($controller,'mcpps_'.str_repeat('S',43),'',false), false);
+    $check('reserved fixture bearer not a channel', $reserved->invoke($controller,'mcpps_'.str_repeat('S',43),'notes',false), false);
+    $check('reserved fixture bearer not maintenance identity', $reserved->invoke($controller,'mcpps_'.str_repeat('S',43),'',true), false);
     $fixture = getenv('SHD_PREVIEW_CONTRACT_SOCKET_EXPECT');
     if (in_array($fixture, ['0', '1'], true)) {
-        $check('live isolated fixture IPC', $live->invoke($controller, $generation), $fixture === '1');
+        $mode = getenv('SHD_PREVIEW_CONTRACT_SOCKET_KIND');
+        $status = $mode === 'fixture'
+            ? $klass->getMethod('previewLeaseStateActive')->invoke($controller, $generation, true)
+            : $live->invoke($controller, $generation);
+        $check('live isolated fixture IPC', $status, $fixture === '1');
     }
     echo "PASS $count isolated transport guard cases\n";
 }

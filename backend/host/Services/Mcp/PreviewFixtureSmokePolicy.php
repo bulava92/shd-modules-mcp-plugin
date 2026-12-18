@@ -27,14 +27,13 @@ final class PreviewFixtureSmokePolicy
     {
         $keys = array_keys($fixture);
         sort($keys);
-        if ($keys !== ['actor_id', 'generation', 'name', 'notes_space_id', 'organization_id', 'project_code', 'project_id']
+        if ($keys !== ['actor_id', 'generation', 'name', 'organization_id', 'project_code', 'project_id']
             || $fixture['name'] !== 'mcp904-synthetic'
             || ! is_string($fixture['generation']) || preg_match('/\A[a-f0-9]{32}\z/D', $fixture['generation']) !== 1
             || $fixture['project_code'] !== 'mcp904-smoke-'.$fixture['generation']
             || ! is_int($fixture['organization_id']) || $fixture['organization_id'] <= 1
             || ! is_int($fixture['actor_id']) || $fixture['actor_id'] <= 1
-            || ! is_int($fixture['project_id']) || $fixture['project_id'] <= 0
-            || ! is_int($fixture['notes_space_id']) || $fixture['notes_space_id'] <= 0) {
+            || ! is_int($fixture['project_id']) || $fixture['project_id'] <= 0) {
             return null;
         }
         ksort($fixture);
@@ -57,14 +56,9 @@ final class PreviewFixtureSmokePolicy
     {
         $proof = $this->fixture + [
             'project_organization_id' => $this->fixture['organization_id'],
-            'notes_space_organization_id' => $this->fixture['organization_id'],
-            'notes_space_project_code' => $this->fixture['project_code'],
             'project_code_match_count' => 1,
-            'notes_space_code_match_count' => 1,
             'actor_fixture_origin_verified' => true,
             'project_fixture_origin_verified' => true,
-            'notes_fixture_origin_verified' => true,
-            'notes_registration_verified' => true,
         ];
         ksort($proof);
         ksort($observed);
@@ -139,12 +133,7 @@ final class PreviewFixtureSmokePolicy
             return false;
         }
 
-        return match ($payload->params->name) {
-            'shd_get_project' => self::keys($args, ['project_code']),
-            'shd_list_note_quick_notes' => self::keys($args, ['module', 'project_code'])
-                && $args->module === 'notes',
-            default => false,
-        };
+        return $payload->params->name === 'shd_get_project' && self::keys($args, ['project_code']);
     }
 
     private static function keys(\stdClass $object, array $expected): bool

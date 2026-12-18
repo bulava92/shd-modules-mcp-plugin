@@ -15,7 +15,9 @@ assert not list(root.iterdir())
 run = root / 'preview-ingress'
 run.mkdir(mode=0o1750)
 run.chmod(0o1770)
-endpoint = run / 'mcp-catalog-state.sock'
+mode = os.getenv('SHD_PREVIEW_CONTRACT_SOCKET_KIND', 'catalog')
+assert mode in ('catalog','fixture')
+endpoint = run / ('mcp-fixture-smoke-state.sock' if mode == 'fixture' else 'mcp-catalog-state.sock')
 fixture = Path(__file__).with_name('headless_transport_contract.php')
 generation = 'a' * 32
 

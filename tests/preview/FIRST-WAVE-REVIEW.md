@@ -1,65 +1,28 @@
-# Preview-only read smoke for #904 (review candidate)
+# Isolated Projects-only live candidate (#904)
 
-This file and `PreviewFixtureSmokePolicy` do **not** register a handler, grant
-a capability, or issue a lease. The deployed `mcppv_` catalog-only path is
-unchanged. Never route that token prefix through this policy.
+The only additional RPC capability is `shd_get_project` with the exact
+generation-derived synthetic code `mcp904-smoke-<generation>` at canonical
+root HTTPS `/mcp` on `mcp904-synthetic.preview.shd.guru`. The ordinary
+`mcppv_` catalog lease remains unchanged. `mcpps_` is a distinct 120-second
+read-only lease without refresh, admitted only on a live trusted fixture
+generation. If root grant, sticky root-owned host metadata, a live state
+socket, exact private MySQL, verifier role/tenant/project markers, still
+authorized viewer access, or a required DB field is missing, it fails
+closed before attaching resource context.
 
-## Exact proposed scope
+Notes Quick Notes is intentionally not part of this deployment: it exists
+on the actual `/notes/mcp` audience only. Exact-driven Offline Notes read
+on the mounted code remains valid separate evidence. A read hint does not
+make AirBase safe, since Approvals must separate variants that create a
+space or call an external service. No Notes or Discussions DB is accessed
+by this smoke fixture or token validator. No generic Projects list,
+pagination, widgets, aliases, batch, other audience, alternate handler,
+arbitrary project code, credentials, controllers, terminal or SFTP.
+The code performs no persistent business mutation; setup inserts only the
+purpose-created synthetic tenant/member/project/viewer into the private
+database. Snapshot checks on handler writes are from offline SQLite.
 
-One named DEV preview `mcp904-synthetic`, currently approved generation
-only, with a separate role and unique synthetic project code
-`mcp904-smoke-<generation>`. A future host grant must be root-owned,
-single-generation, opt-in and issued locally to the already authorized
-Codex Unix peer; neither the CLI nor HTTP caller chooses any ID, tool schema,
-role, org or audience. Without this independent grant, deny.
-
-Actor and organization must be purpose-created synthetic rows private to the
-approved, no-egress preview DB (not any current catalog actor or cloned
-identity). Give only the domain reads the handler checks (both proven in the
-matched HTTP-kernel fixture: `api.read`, `mcp.read`, `projects-core.read`,
-`notes.read`, eligible modules and viewer membership in the exact project
-and space); no `mcp.manage`, edit/owner/admin, controller, terminal, SFTP,
-or production paths. Use a dedicated temporary bearer prefix `mcpps_`,
-strictly separate client ID, at most 120 seconds, no refresh and audit/revoke
-only that lease. Do not disclose bearer values, URLs with query secrets or
-session cookies. A blocked generation must fail during FPM shutdown too.
-
-The policy checks both exact credential/HTTP admission and independent
-fixture rows before dispatch:
-- `shd_get_project({project_code: <exact fixture code>})` only. Do not offer
-  generic list, resource reads, indirect facade calls, widgets, arbitrary
-  parameters, project alias selection or pagination on this credential.
-- `shd_list_note_quick_notes({project_code: <exact fixture code>, module: "notes"})`
-  only. Exclude `airbase`: it may create a space through `ensureProjectSpace`
-  even though the tool advertises read-only. Exclude `base_public_id` and
-  omitted modules. The actual project/Notes space lookups are not enough on
-  their own: check across the whole isolated DB that the generation-derived
-  code matches one project and one space, then verify both org/IDs and the
-  existing Notes project-index registration.
-- The observed row proof must come from the actual DB, including stable
-  synthetic markers, not from decoded token claims, input fields, or an
-  asserted test context. Enforce same private DB and same root state as the
-  credential. Do not fall back to another auth chain for reserved prefixes.
-- No batch, duplicate JSON keys, queries, org header, alternate origin,
-  alternate route, noncompact JSON, schema coercion or additional args.
-  Ordinary invalid args are checked by the isolated HTTP-kernel fixture
-  separately. A live transport rejection does not prove handler validation.
-
-## Required proof before and after separate activation approval
-
-Current pin evidence uses host `6c9a8fabb`, actual mounted Notes
-`3e26f784` and MCP module `f26b8fe`: ordinary viewer synthetic HTTP kernel
-tests with network disabled, strict invalid arguments and no change to
-project/Notes/receipt rows. Full live fixture scenario is still separate.
-The old Notes create scenario on mounted `3e26f784` is not green: the task
-Notes candidate `50a26bc` supplies a missing QuickNotesController import.
-That path is excluded here.
-
-A complete proposal must also stage the separate issuance/fixture integration
-with root active-state and verified row lookups, leave the existing catalogue
-lease unchanged, and obtain exact scope approval for any deployed module,
-runtime or fixture change. Validate one synthetic project and pre-existing
-Notes result; snapshot only synthetic rows; deny wrong project, wrong
-mode/generation and write method before dispatch; check immediate revocation.
-Do not use real cloned project data and do not imply whole-catalog business
-smoke success.
+The root supervisor IPC, fixture CLI and client live in the paired host
+change, and require separate per-instance reviewed activation. Baseline
+old scope is not widened. Existing code stays unchanged until that
+authorized activation; never copy a common launcher or install on PROD.
