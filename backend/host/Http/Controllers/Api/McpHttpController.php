@@ -24,6 +24,8 @@ use App\Services\Notes\NoteAccessService;
 use App\Services\Organizations\CurrentOrganizationResolver;
 use App\Services\Organizations\OrganizationModuleAccess;
 use App\Services\Access\ProjectEditMcpAccessService;
+use App\Services\Mcp\PreviewFixtureSmokePolicy;
+use App\Services\Mcp\PreviewFixtureSmokeRuntime;
 use App\Services\Auth\TwoFactorService;
 use App\Services\Proposals\ProposalAccessService;
 use App\Services\Scheduling\SchedulingAccessService;
@@ -599,12 +601,168 @@ class McpHttpController extends Controller
         return '';
     }
 
+    /** Reserved preview catalog tokens never enter the generic auth chain. */
+    private function previewCatalogRequestAllowed(Request $request, string $given, string $module, bool $identityOnly): bool
+    {
+        $generation = (string) getenv('SHD_PREVIEW_HEADLESS_GENERATION');
+        $url = (string) config('app.url');
+        if ($identityOnly || $module !== '' || config('app.env') !== 'preview'
+            || getenv('SHD_PREVIEW_ISOLATED') !== '1'
+            || ! preg_match('/\A[a-f0-9]{32}\z/D', $generation)
+            || ! preg_match('/\Amcppv_[A-Za-z0-9_-]{43}\z/D', $given)
+            || ! preg_match('~\Ahttps://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.preview\.shd\.guru\z~D', $url)
+            || $request->getSchemeAndHttpHost() !== $url
+            || $request->getPathInfo() !== '/mcp'
+            || ! $request->routeIs('mcp.endpoint') || ! $request->isMethod('POST')
+            || ! $request->isJson() || (string) $request->getQueryString() !== '') {
+            return false;
+        }
+        $payload = json_decode((string) $request->getContent(), false);
+        return $payload instanceof \stdClass && ($payload->jsonrpc ?? null) === '2.0'
+            && is_string($payload->method ?? null)
+            && in_array($payload->method, ['initialize', 'notifications/initialized', 'tools/list'], true);
+    }
+
+    /**
+     * The preview UID may write this ingress directory to manage its sockets.
+     * Sticky ownership is therefore required before trusting a root-owned name.
+     *
+     * @param array<string|int, int>|false $run
+     * @param array<string|int, int>|false $ingress
+     * @param array<string|int, int>|false $socket
+     */
+    private function previewCatalogStatePathTrusted(array|false $run, array|false $ingress, array|false $socket): bool
+    {
+        return $run !== false && $run['uid'] === 0 && ($run['mode'] & 0170022) === 0040000
+            && $ingress !== false && $ingress['uid'] === 0 && ($ingress['mode'] & 0170002) === 0040000
+            && ($ingress['mode'] & 01000) !== 0
+            && $socket !== false && $socket['uid'] === 0 && ($socket['mode'] & 0170002) === 0140000;
+    }
+
+    private function previewCatalogStateReplyActive(string $reply): bool
+    {
+        return $reply === "{\"active\":true}\n";
+    }
+
+    private function previewCatalogStateActive(string $generation): bool
+    {
+        return $this->previewLeaseStateActive($generation, false);
+    }
+
+    private function previewLeaseStateActive(string $generation, bool $fixtureSmoke): bool
+    {
+        // Both choices are static and come from dedicated transport code; never an HTTP argument.
+        $socket = $fixtureSmoke ? '/run/preview-ingress/mcp-fixture-smoke-state.sock' : '/run/preview-ingress/mcp-catalog-state.sock';
+        clearstatcache(true);
+        if (! $this->previewCatalogStatePathTrusted(@lstat('/run'), @lstat(dirname($socket)), @lstat($socket))) {
+            return false;
+        }
+        $deadline = hrtime(true) + 800_000_000;
+        $stream = @stream_socket_client('unix://'.$socket, $errno, $error, 0.8, STREAM_CLIENT_CONNECT);
+        if (! is_resource($stream)) {
+            return false;
+        }
+
+        try {
+            if (! stream_set_blocking($stream, false)) {
+                return false;
+            }
+            $frame = json_encode(['generation' => $generation], JSON_THROW_ON_ERROR)."\n";
+            $sent = 0;
+            $reply = '';
+            while (true) {
+                $remaining = $deadline - hrtime(true);
+                if ($remaining < 1_000) {
+                    return false;
+                }
+                $read = $sent === strlen($frame) ? [$stream] : [];
+                $write = $sent < strlen($frame) ? [$stream] : [];
+                $except = null;
+                $ready = @stream_select($read, $write, $except, intdiv($remaining, 1_000_000_000), intdiv($remaining % 1_000_000_000, 1000));
+                if ($ready === false || $ready === 0) {
+                    return false;
+                }
+                if ($write !== []) {
+                    $n = @fwrite($stream, substr($frame, $sent));
+                    if ($n === false || $n === 0) {
+                        return false;
+                    }
+                    $sent += $n;
+                }
+                if ($read !== []) {
+                    $chunk = @fread($stream, 32);
+                    if ($chunk === false || $chunk === '') {
+                        return false;
+                    }
+                    $reply .= $chunk;
+                    if (str_contains($reply, "\n")) {
+                        return $this->previewCatalogStateReplyActive($reply);
+                    }
+                    if (strlen($reply) >= 32) {
+                        return false;
+                    }
+                }
+            }
+        } finally {
+            fclose($stream);
+        }
+    }
+
+    private function isValidPreviewFixtureSmokeToken(string $given, string $module, bool $identityOnly): bool
+    {
+        if ($identityOnly || $module !== '' || preg_match('/\Amcpps_[A-Za-z0-9_-]{43}\z/D', $given) !== 1) {
+            return false;
+        }
+        try {
+            $entry = PreviewFixtureSmokeRuntime::load();
+            $request = request();
+            if ($entry === null || ! $request->isJson()) {
+                return false;
+            }
+            [$policy, $fixture] = $entry;
+            if (! $policy->permits(
+                (string) $request->getContent(), $request->getSchemeAndHttpHost(), $request->getPathInfo(),
+                $request->getMethod(), (string) $request->route()?->getName(), (string) $request->getQueryString(),
+                $request->header('X-Organization-Id'), (string) config('app.env'), $fixture['generation'],
+                getenv('SHD_PREVIEW_ISOLATED') === '1',
+            ) || ! $this->previewLeaseStateActive($fixture['generation'], true)) {
+                return false;
+            }
+            $token = PreviewFixtureSmokeRuntime::lease($given, $policy, $fixture);
+            if (! $token || ! $token->user
+                || ! $this->previewLeaseStateActive($fixture['generation'], true)
+                || ! $this->bindTokenOrganization($request, $token->user, (int) $token->organization_id)) {
+                return false;
+            }
+            $this->validatedOauthScope = ' '.PreviewFixtureSmokePolicy::SCOPE.' ';
+            if (! $this->userCanReadMcp($token->user)) {
+                $this->mcpTokenAccessDenied = true;
+                return false;
+            }
+            $this->validatedMcpUser = $token->user;
+            return true;
+        } catch (\Throwable) {
+            // No raw error, credentials or private rows may be logged here.
+            return false;
+        }
+    }
+
     private function isValidMcpToken(
         string $given,
         string $module = '',
         bool $touchLastUsed = true,
         bool $identityOnly = false,
     ): bool {
+        if (str_starts_with($given, PreviewFixtureSmokePolicy::PREFIX)) {
+            return $this->isValidPreviewFixtureSmokeToken($given, $module, $identityOnly);
+        }
+        if (str_starts_with($given, 'mcppv_')) {
+            if (! $this->previewCatalogRequestAllowed(request(), $given, $module, $identityOnly)) {
+                return false;
+            }
+            return $this->isValidOauthAccessToken($given, $module, false, false, true);
+        }
+
         $staticToken = trim((string) config('shd.mcp_access_token', ''));
         if ($staticToken !== '' && hash_equals($staticToken, $given)) {
             $username = trim((string) config('shd.mcp_access_user', 'codex'));
@@ -688,6 +846,7 @@ class McpHttpController extends Controller
         string $module = '',
         bool $touchLastUsed = true,
         bool $identityOnly = false,
+        bool $previewCatalog = false,
     ): bool {
         if (! McpOauthToken::tableAvailable()) {
             Log::warning('MCP OAuth token rejected.', ['reason' => 'tokens_table_unavailable']);
@@ -702,11 +861,22 @@ class McpHttpController extends Controller
             ->whereNull('revoked_at')
             ->where('access_token_expires_at', '>', now())
             ->first();
+        if ($previewCatalog && (! $token
+            || (string) $token->client_id !== 'shd-dev-preview-catalog:'.getenv('SHD_PREVIEW_HEADLESS_GENERATION')
+            || (string) $token->scope !== 'mcp shd_mcp_read'
+            || (string) $token->resource !== (string) config('app.url').'/mcp')) {
+            return false;
+        }
         if (! $token || ! $token->user || (! $identityOnly && ! str_contains(' '.(string) $token->scope.' ', ' mcp '))) {
             Log::warning('MCP OAuth token rejected.', [
                 'reason' => ! $token ? 'token_not_found' : (! $token->user ? 'user_not_found' : 'scope_missing'),
             ]);
 
+            return false;
+        }
+        // Consult the root authority only for a matching row, before attaching an
+        // organization, OAuth scope, or authenticated identity to this request.
+        if ($previewCatalog && ! $this->previewCatalogStateActive((string) getenv('SHD_PREVIEW_HEADLESS_GENERATION'))) {
             return false;
         }
         if (! $this->bindTokenOrganization(request(), $token->user, (int) $token->organization_id)) {
