@@ -621,6 +621,10 @@ trait McpResourcesPromptsActions
         if ($tool === 'shd_list_short_links') {
             return 'short-links';
         }
+        // The canonical Estimates list may include a numeric ProjectRepo ID.
+        if ($tool === 'shd_list_estimates') {
+            return 'estimates';
+        }
         if ($this->mcpTimeTrackingOperations($tool) !== null) {
             return 'time-tracking';
         }
