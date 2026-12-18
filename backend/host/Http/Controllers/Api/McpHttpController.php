@@ -599,12 +599,41 @@ class McpHttpController extends Controller
         return '';
     }
 
+    /** Reserved preview catalog tokens never enter the generic auth chain. */
+    private function previewCatalogRequestAllowed(Request $request, string $given, string $module, bool $identityOnly): bool
+    {
+        $generation = (string) getenv('SHD_PREVIEW_HEADLESS_GENERATION');
+        $url = (string) config('app.url');
+        if ($identityOnly || $module !== '' || config('app.env') !== 'preview'
+            || getenv('SHD_PREVIEW_ISOLATED') !== '1'
+            || ! preg_match('/\A[a-f0-9]{32}\z/D', $generation)
+            || ! preg_match('/\Amcppv_[A-Za-z0-9_-]{43}\z/D', $given)
+            || ! preg_match('~\Ahttps://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.preview\.shd\.guru\z~D', $url)
+            || $request->getSchemeAndHttpHost() !== $url
+            || $request->getPathInfo() !== '/mcp'
+            || ! $request->routeIs('mcp.endpoint') || ! $request->isMethod('POST')
+            || ! $request->isJson() || (string) $request->getQueryString() !== '') {
+            return false;
+        }
+        $payload = json_decode((string) $request->getContent(), false);
+        return $payload instanceof \stdClass && ($payload->jsonrpc ?? null) === '2.0'
+            && is_string($payload->method ?? null)
+            && in_array($payload->method, ['initialize', 'notifications/initialized', 'tools/list'], true);
+    }
+
     private function isValidMcpToken(
         string $given,
         string $module = '',
         bool $touchLastUsed = true,
         bool $identityOnly = false,
     ): bool {
+        if (str_starts_with($given, 'mcppv_')) {
+            if (! $this->previewCatalogRequestAllowed(request(), $given, $module, $identityOnly)) {
+                return false;
+            }
+            return $this->isValidOauthAccessToken($given, $module, $touchLastUsed, false, true);
+        }
+
         $staticToken = trim((string) config('shd.mcp_access_token', ''));
         if ($staticToken !== '' && hash_equals($staticToken, $given)) {
             $username = trim((string) config('shd.mcp_access_user', 'codex'));
@@ -688,6 +717,7 @@ class McpHttpController extends Controller
         string $module = '',
         bool $touchLastUsed = true,
         bool $identityOnly = false,
+        bool $previewCatalog = false,
     ): bool {
         if (! McpOauthToken::tableAvailable()) {
             Log::warning('MCP OAuth token rejected.', ['reason' => 'tokens_table_unavailable']);
@@ -702,6 +732,12 @@ class McpHttpController extends Controller
             ->whereNull('revoked_at')
             ->where('access_token_expires_at', '>', now())
             ->first();
+        if ($previewCatalog && (! $token
+            || (string) $token->client_id !== 'shd-dev-preview-catalog:'.getenv('SHD_PREVIEW_HEADLESS_GENERATION')
+            || (string) $token->scope !== 'mcp shd_mcp_read'
+            || (string) $token->resource !== (string) config('app.url').'/mcp')) {
+            return false;
+        }
         if (! $token || ! $token->user || (! $identityOnly && ! str_contains(' '.(string) $token->scope.' ', ' mcp '))) {
             Log::warning('MCP OAuth token rejected.', [
                 'reason' => ! $token ? 'token_not_found' : (! $token->user ? 'user_not_found' : 'scope_missing'),

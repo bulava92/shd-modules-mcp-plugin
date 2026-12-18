@@ -1199,6 +1199,11 @@ trait McpResourcesPromptsActions
 
     private function auditUserForToken(string $given, string $module): ?ShdUser
     {
+        // Preview catalog tokens are only accepted by the shared transport gate.
+        if (str_starts_with($given, 'mcppv_')) {
+            return null;
+        }
+
         $staticToken = trim((string) config('shd.mcp_access_token', ''));
         if ($staticToken !== '' && hash_equals($staticToken, $given)) {
             return ShdUser::query()->where('username', trim((string) config('shd.mcp_access_user', 'codex')))->first();
