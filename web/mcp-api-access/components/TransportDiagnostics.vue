@@ -5,6 +5,7 @@
 				<div class="mcp-api-surface__head-copy">
 					<h2 class="mcp-api-surface__card-title">{{ store.t('Diagnostics') }}</h2>
 					<p class="mcp-api-surface__card-hint">{{ store.t('Mcp_Diagnostics_Hint') }}</p>
+					<p class="mcp-api-surface__card-hint">{{ store.t('Mcp_Diagnostics_ScopeBoundary') }}</p>
 				</div>
 			</div>
 		</template>
