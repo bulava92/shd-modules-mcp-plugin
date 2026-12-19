@@ -172,18 +172,18 @@ trait McpNotesAndFilesExecutionOperations
             'shd_import_note_space_outline',
             'shd_import_note_pages' => 'notes.edit',
             'shd_delete_note_attachment' => 'notes.edit',
-            'shd_upload_note_attachment' => 'notes.edit',
+            'shd_upload_note_attachment',
             'shd_upload_note_audio_transcription',
-            'shd_retry_note_audio_transcription' => 'notes.create',
+            'shd_retry_note_audio_transcription' => 'notes.edit',
             'shd_delete_note_audio_transcription' => 'notes.delete',
             'shd_delete_note_database',
             'shd_delete_note_database_property',
             'shd_delete_note_database_view',
-            'shd_delete_note_database_record' => 'notes.delete',
-            'shd_archive_note_collection' => 'notes.archive',
+            'shd_delete_note_database_record',
+            'shd_archive_note_collection' => 'notes.delete',
             'shd_list_note_public_links' => 'notes.public_link',
             'shd_create_note_review_comment',
-            'shd_set_note_review_comment_status' => 'notes.comment',
+            'shd_set_note_review_comment_status' => 'notes.edit',
             'shd_list_note_members',
             'shd_list_note_member_candidates',
             'shd_grant_note_member',
@@ -193,7 +193,7 @@ trait McpNotesAndFilesExecutionOperations
             'shd_create_note_collection' => 'notes.edit',
             'shd_note_page_action' => match (strtolower(trim((string) ($arguments['action'] ?? '')))) {
                 'restore-revision' => 'notes.manage',
-                'delete' => 'notes.archive',
+                'delete' => 'notes.delete',
                 'create-public-link', 'revoke-public-link' => 'notes.public_link',
                 default => 'notes.edit',
             },
@@ -275,7 +275,7 @@ trait McpNotesAndFilesExecutionOperations
             $organization = app(CurrentOrganizationResolver::class)->currentOrganization($user, request());
             if ($organization === null
                 || ! app(\App\Services\Organizations\OrganizationModuleAccess::class)->isEnabled($organization, 'files')
-                || ! $user->hasOrganizationCapability('files.media.public_share', $organization, null, [
+                || ! $user->hasOrganizationCapability('files.share', $organization, null, [
                     'request' => request(),
                     'transport' => 'mcp',
                     'transport_authenticated' => true,
@@ -404,7 +404,7 @@ trait McpNotesAndFilesExecutionOperations
         if ($tool === 'shd_create_file_action') {
             return match (strtolower(trim((string) ($arguments['action'] ?? '')))) {
                 'share-link' => 'files.share',
-                'zip-link' => 'files.export',
+                'zip-link' => 'files.read',
                 'rename', 'move' => 'files.edit',
                 'delete' => 'files.delete',
                 default => null,
@@ -430,10 +430,10 @@ trait McpNotesAndFilesExecutionOperations
             'shd_get_project_media_trash_entry',
             'shd_set_project_media_favorite',
             'shd_set_project_media_album_favorite',
-            'shd_render_files_widget' => 'files.read',
+            'shd_render_files_widget',
             'shd_stream_file',
-            'shd_create_file_zip_link' => 'files.export',
-            'shd_get_file_versions' => 'files.audit',
+            'shd_create_file_zip_link' => 'files.read',
+            'shd_get_file_versions' => 'files.manage',
             'shd_upload_file',
             'shd_mutate_project_media_album',
             'shd_restore_project_media_asset',

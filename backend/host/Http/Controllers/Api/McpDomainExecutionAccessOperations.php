@@ -584,18 +584,18 @@ trait McpDomainExecutionAccessOperations
     {
         if ($tool === 'shd_inventory_action') {
             return match ([$arguments['resource'] ?? '', $arguments['action'] ?? '']) {
-                ['stocktakes', 'lines'], ['stocktakes', 'close'] => 'inventory.stocktake',
-                ['procurement-lines', 'shipments'], ['shipments', 'accept'] => 'inventory.receive',
+                ['stocktakes', 'lines'], ['stocktakes', 'close'] => 'inventory.approve',
+                ['procurement-lines', 'shipments'], ['shipments', 'accept'] => 'inventory.edit',
                 default => 'inventory.edit',
             };
         }
 
         if ($tool === 'shd_create_inventory_resource') {
             return match ($arguments['resource'] ?? '') {
-                'stocktakes' => 'inventory.stocktake',
+                'stocktakes' => 'inventory.approve',
                 'movements' => match ($arguments['movement_type'] ?? '') {
-                    'receipt' => 'inventory.receive',
-                    'write_off' => 'inventory.writeoff',
+                    'receipt' => 'inventory.edit',
+                    'write_off' => 'inventory.approve',
                     default => 'inventory.edit',
                 },
                 default => 'inventory.edit',
@@ -623,8 +623,8 @@ trait McpDomainExecutionAccessOperations
             'shd_get_inventory_public_status_pdf',
             'shd_render_inventory_warnings_widget' => 'inventory.read',
             'shd_list_inventory_public_links',
-            'shd_update_inventory_public_link' => 'inventory.manage',
-            'shd_list_inventory_audit_log' => 'inventory.audit',
+            'shd_update_inventory_public_link',
+            'shd_list_inventory_audit_log' => 'inventory.manage',
             'shd_delete_inventory_item' => 'inventory.delete',
             'shd_create_procurement_request',
             'shd_create_inventory_label_print_job',
@@ -638,14 +638,14 @@ trait McpDomainExecutionAccessOperations
             'shd_release_inventory_reservation' => 'inventory.edit',
             'shd_receive_inventory_stock',
             'shd_receive_inventory_items',
-            'shd_receive_procurement_shipment' => 'inventory.receive',
+            'shd_receive_procurement_shipment' => 'inventory.edit',
             'shd_write_off_inventory_stock',
-            'shd_write_off_inventory_items' => 'inventory.writeoff',
+            'shd_write_off_inventory_items' => 'inventory.approve',
             'shd_create_stocktake',
             'shd_add_stocktake_results',
             'shd_close_inventory_stocktake',
             'shd_complete_stocktake',
-            'shd_apply_stocktake_adjustments' => 'inventory.stocktake',
+            'shd_apply_stocktake_adjustments' => 'inventory.approve',
             'shd_move_inventory_stock',
             'shd_adjust_inventory_balance',
             'shd_approve_procurement_request',
@@ -871,7 +871,7 @@ trait McpDomainExecutionAccessOperations
             'shd_list_services_inventory_items',
             'shd_search_services',
             'shd_list_service_categories' => 'services.read',
-            'shd_get_service_audit' => 'services.audit',
+            'shd_get_service_audit' => 'services.manage',
             'shd_upload_service_catalog_images',
             'shd_create_service',
             'shd_create_service_version' => 'services.edit',
@@ -880,8 +880,8 @@ trait McpDomainExecutionAccessOperations
             'shd_create_service_category',
             'shd_update_service_category' => 'services.manage',
             'shd_discard_service_version' => 'services.delete',
-            'shd_archive_service' => 'services.archive',
-            'shd_restore_service' => 'services.restore',
+            'shd_archive_service' => 'services.edit',
+            'shd_restore_service' => 'services.edit',
             'shd_publish_service_version' => 'services.publish',
             'shd_publish_service_to_site' => 'services.publish',
             'shd_retry_service_publication' => 'services.publish',
@@ -934,7 +934,7 @@ trait McpDomainExecutionAccessOperations
             'shd_delete_finance_project',
             'shd_list_finance_exchange_rates' => 'finance.manage',
             'shd_import_finance_specification' => 'finance.edit',
-            'shd_list_finance_audit_log' => 'finance.audit',
+            'shd_list_finance_audit_log' => 'finance.manage',
             'shd_finance_presence_upsert',
             'shd_finance_presence_leave',
             'shd_list_finance_realtime_events' => 'finance.read',
@@ -1092,7 +1092,7 @@ trait McpDomainExecutionAccessOperations
         if ($this->mcpToolModule($tool, (array) ($payload['params']['arguments'] ?? [])) === 'files') {
             $arguments = is_array($payload['params']['arguments'] ?? null) ? $payload['params']['arguments'] : [];
             $filesOperation = $this->mcpFilesOperation($tool, $arguments);
-            if (in_array($filesOperation, ['files.read', 'files.audit', 'files.export'], true)) {
+            if ($filesOperation === 'files.read') {
                 return 'read';
             }
         }

@@ -140,7 +140,7 @@ trait McpTasksAndDocumentsExecutionOperations
                 'delete' => 'tasks.delete',
                 'archive' => 'tasks.manage',
                 'restore' => 'tasks.manage',
-                'comment' => 'tasks.comment',
+                'comment' => 'tasks.edit',
                 default => 'tasks.edit',
             };
         }
@@ -211,8 +211,6 @@ trait McpTasksAndDocumentsExecutionOperations
                 'shd_submit_task_work_report',
                 'shd_withdraw_task_work_report',
                 'shd_record_task_qc_check',
-            ],
-            'tasks.comment' => [
                 'shd_add_task_comment',
                 'shd_create_task_attachment_annotation',
                 'shd_update_task_attachment_annotation',
@@ -273,8 +271,6 @@ trait McpTasksAndDocumentsExecutionOperations
                 'shd_create_task_approval_route',
                 'shd_review_task_work_report',
                 'shd_create_task_qc_template',
-            ],
-            'tasks.audit' => [
                 'shd_list_task_activity',
                 'shd_list_task_audit',
                 'shd_list_task_automation_logs',
@@ -604,8 +600,6 @@ trait McpTasksAndDocumentsExecutionOperations
                 'shd_delete_document_external_link',
                 'shd_save_document_contract',
                 'shd_generate_contract_from_template',
-            ],
-            'documents.comment' => [
                 'shd_create_document_comment',
                 'shd_update_document_comment',
                 'shd_resolve_document_comment',
