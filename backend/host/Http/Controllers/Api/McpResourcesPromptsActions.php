@@ -156,12 +156,6 @@ trait McpResourcesPromptsActions
                         // not_found, exactly like a topic the user cannot read.
                         return ['project' => '', 'module' => 'discussions', 'project_required' => false];
                     }
-                    if ($module === 'notes') {
-                        $deleteReplayScope = $this->mcpNoteDatabaseDeleteReplayScope($tool, $arguments);
-                        if ($deleteReplayScope !== null) {
-                            return $deleteReplayScope;
-                        }
-                    }
                     return ['project' => '', 'module' => self::UNKNOWN_PROJECT_MODULE, 'project_required' => (bool) $definition['project_required']];
                 }
 
@@ -462,58 +456,6 @@ trait McpResourcesPromptsActions
             }
 
             return ['project' => '', 'module' => 'crm', 'project_required' => false];
-        } catch (\Throwable) {
-            return null;
-        }
-    }
-
-    /** @return array{project:string,module:string,project_required:bool}|null */
-    private function mcpNoteDatabaseDeleteReplayScope(string $tool, array $arguments): ?array
-    {
-        $user = $this->validatedMcpUser;
-        $databaseId = filter_var($arguments['database_id'] ?? null, FILTER_VALIDATE_INT);
-        $idempotencyKey = trim((string) ($arguments['idempotency_key'] ?? ''));
-        if ($tool !== 'shd_delete_note_database'
-            || ! $user instanceof ShdUser
-            || $databaseId === false
-            || $databaseId < 1
-            || $idempotencyKey === '') {
-            return null;
-        }
-
-        try {
-            $receipt = \Illuminate\Support\Facades\DB::connection((string) config('notes.connection', 'notes'))
-                ->table('admin_mutation_receipts')
-                ->where('operation', 'notes.database.delete')
-                ->where('target_type', 'note_database')
-                ->where('target_id', (string) $databaseId)
-                ->where('actor_user_id', (int) $user->getKey())
-                ->where('idempotency_key_hash', hash('sha256', $idempotencyKey))
-                ->first(['organization_id', 'response_json']);
-            if ($receipt === null) {
-                return null;
-            }
-
-            $payload = json_decode((string) $receipt->response_json, true);
-            $spaceId = (int) (is_array($payload) ? ($payload['space_id'] ?? 0) : 0);
-            if ($spaceId < 1) {
-                return null;
-            }
-
-            $space = NoteSpace::query()
-                ->where('organization_id', (int) $receipt->organization_id)
-                ->find($spaceId);
-            if (! $space instanceof NoteSpace) {
-                return null;
-            }
-
-            $project = trim((string) ($space->project_code ?? ''));
-
-            return [
-                'project' => $project,
-                'module' => 'notes',
-                'project_required' => $project !== '',
-            ];
         } catch (\Throwable) {
             return null;
         }
