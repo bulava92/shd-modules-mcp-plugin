@@ -826,7 +826,7 @@ trait McpDomainExecutionAccessOperations
             'shd_create_proposal_variant',
             'shd_create_proposal_template_version' => 'proposal.edit',
             'shd_save_proposal_template_library_item',
-            'shd_delete_proposal_template_library_item' => 'proposal.template_library',
+            'shd_delete_proposal_template_library_item' => 'proposal.manage',
             'shd_update_proposal',
             'shd_replace_proposal_items',
             'shd_apply_proposal_template_migration_batch',
@@ -1101,7 +1101,7 @@ trait McpDomainExecutionAccessOperations
             $airBaseOperations = $this->mcpAirBaseOperations($tool, $arguments);
             if ($airBaseOperations !== null
                 && $airBaseOperations !== []
-                && array_diff($airBaseOperations, ['airbase.custom.read', 'airbase.read', 'airbase.audit', 'airbase.export']) === []) {
+                && array_diff($airBaseOperations, ['airbase.custom.read', 'airbase.read']) === []) {
                 return 'read';
             }
         }

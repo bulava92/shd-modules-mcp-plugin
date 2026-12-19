@@ -186,7 +186,7 @@ trait McpToolsExecutionActions
             'shd_render_airbase_preview_widget' => ['airbase.read'],
             'shd_airbase_ai_assistant_chat',
             'shd_airbase_ai_assistant_turn_undo' => ['airbase.comment'],
-            'shd_airbase_restore_field_options' => ['airbase.templates'],
+            'shd_airbase_restore_field_options' => ['airbase.manage'],
             'shd_airbase_dashboard_create',
             'shd_airbase_dashboard_update',
             'shd_airbase_dashboard_delete',
@@ -221,7 +221,7 @@ trait McpToolsExecutionActions
             'shd_airbase_archive' => ['airbase.manage'],
             'shd_airbase_restore' => ['airbase.manage'],
             'shd_airbase_create' => ['airbase.custom.create_base'],
-            'shd_airbase_create_template' => ['airbase.custom.templates'],
+            'shd_airbase_create_template' => ['airbase.custom.manage'],
             'shd_airbase_create_project_base' => ['airbase.create_base'],
             'shd_airbase_member_candidates' => ['airbase.manage'],
             'shd_airbase_create_record' => ['airbase.edit'],
@@ -240,11 +240,11 @@ trait McpToolsExecutionActions
             'shd_airbase_delete_record' => ['airbase.delete'],
             'shd_preview_airbase_csv_import' => [
                 trim((string) ($arguments['target'] ?? 'new_table')) === 'new_table'
-                    ? 'airbase.templates'
+                    ? 'airbase.manage'
                     : 'airbase.edit',
             ],
             'shd_airbase_import_csv' => $this->mcpAirBaseCsvImportOperations($arguments),
-            'shd_airbase_record_history' => ['airbase.audit'],
+            'shd_airbase_record_history' => ['airbase.manage'],
             'shd_airbase_restore_record_version', 'shd_airbase_batch_rollback' => ['airbase.manage'],
             'shd_airbase_upload_attachment', 'shd_airbase_attach_file', 'shd_airbase_remove_attachment' => ['airbase.edit'],
             'shd_airbase_validate_records' => ['airbase.read'],
@@ -287,10 +287,10 @@ trait McpToolsExecutionActions
     private function mcpAirBaseCsvImportOperations(array $arguments): array
     {
         $target = trim((string) ($arguments['target'] ?? 'new_table'));
-        $operations = [$target === 'new_table' ? 'airbase.templates' : 'airbase.edit'];
+        $operations = [$target === 'new_table' ? 'airbase.manage' : 'airbase.edit'];
         if ($target !== 'new_table'
             && (! array_key_exists('create_missing_fields', $arguments) || ! empty($arguments['create_missing_fields']))) {
-            $operations[] = 'airbase.templates';
+            $operations[] = 'airbase.manage';
         }
 
         return array_values(array_unique($operations));
