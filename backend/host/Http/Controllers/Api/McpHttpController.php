@@ -190,13 +190,19 @@ class McpHttpController extends Controller
             ], 415));
         }
 
-        if (! str_contains(strtolower((string) $request->header('Accept', '')), 'application/json')) {
+        $accept = strtolower((string) $request->header('Accept', ''));
+        $acceptsJson = str_contains($accept, 'application/json')
+            || str_contains($accept, 'application/*')
+            || str_contains($accept, '*/*');
+        $acceptsEventStream = str_contains($accept, 'text/event-stream');
+        if (! $acceptsJson && ! $acceptsEventStream) {
             return $this->decorateLaravelMcpResponse($request, response()->json([
                 'jsonrpc' => '2.0',
                 'id' => null,
-                'error' => ['code' => -32600, 'message' => 'Accept must include application/json.'],
+                'error' => ['code' => -32600, 'message' => 'Accept must include application/json or text/event-stream.'],
             ], 406));
         }
+        $request->attributes->set('mcp_wants_event_stream_only', $acceptsEventStream && ! $acceptsJson);
 
         $protocolVersion = trim((string) $request->header(RequestHeader::PROTOCOL_VERSION->value, ''));
         $rpcPayload = json_decode((string) $request->getContent(), true);
@@ -297,9 +303,30 @@ class McpHttpController extends Controller
     public function decorateLaravelMcpResponse(Request $request, Response $response): Response
     {
         $response->headers->add($this->headers());
+        $response->headers->set('X-Accel-Buffering', 'no');
+        $response->headers->set('Cache-Control', 'no-store, no-transform');
+
         $protocolVersion = trim((string) $request->header('MCP-Protocol-Version', ''));
         if ($protocolVersion !== '' && ! $response->headers->has('MCP-Protocol-Version')) {
             $response->headers->set('MCP-Protocol-Version', $protocolVersion);
+        }
+
+        $isStreamed = $response instanceof \Symfony\Component\HttpFoundation\StreamedResponse;
+        if (! $isStreamed && $request->attributes->get('mcp_wants_event_stream_only') === true) {
+            $content = (string) $response->getContent();
+            $contentType = strtolower((string) $response->headers->get('Content-Type', ''));
+            if ($content !== '' && ! str_contains($contentType, 'text/event-stream')) {
+                $lines = preg_split("/\r\n|\n|\r/", $content) ?: [$content];
+                $ssePayload = "event: message\n".implode("\n", array_map(static fn (string $line): string => 'data: '.$line, $lines))."\n\n";
+                $response->setContent($ssePayload);
+                $response->headers->set('Content-Type', 'text/event-stream; charset=utf-8');
+                $response->headers->set('Content-Length', (string) strlen($ssePayload));
+            }
+        } elseif (! $isStreamed && ! $response->headers->has('Content-Length')) {
+            $content = $response->getContent();
+            if (is_string($content)) {
+                $response->headers->set('Content-Length', (string) strlen($content));
+            }
         }
 
         return $response;

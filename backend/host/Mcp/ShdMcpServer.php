@@ -113,16 +113,15 @@ MARKDOWN;
             return [$tool];
         }
 
-        // A direct call may address a project in a different permitted organization.
-        // Discovery remains scoped to the selected organization; execution is rechecked.
-        if (trim((string) $request->attributes->get('mcp_module', '')) !== '') {
-            $arguments = $request->input('params.arguments', []);
-            if (is_array($arguments) && ! array_is_list($arguments)) {
-                $tool = $catalog->accessibleTool($name, $request, $arguments);
-                if ($tool !== null) {
-                    return [$tool];
-                }
-            }
+        // Direct tools/call on both root /mcp and module-scoped /<module>/mcp resolves any
+        // tool accessible in the caller's current context (including scheme-editor-v2 tools
+        // such as shd_scheme_v2_apply_operation) while keeping root tools/list compact.
+        // Execution access and scope are rechecked in NativeToolExecutor.
+        $arguments = $request->input('params.arguments', []);
+        $normalizedArgs = is_array($arguments) && ! array_is_list($arguments) ? $arguments : null;
+        $tool = $catalog->accessibleTool($name, $request, $normalizedArgs);
+        if ($tool !== null) {
+            return [$tool];
         }
 
         return [];
