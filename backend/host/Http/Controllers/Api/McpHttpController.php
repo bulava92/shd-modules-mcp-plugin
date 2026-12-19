@@ -390,11 +390,14 @@ class McpHttpController extends Controller
                 ? $decoded['error']['data']['error']
                 : null;
             if (is_array($contract)) {
+                $fallbackCode = trim((string) ($contract['code'] ?? 'mcp_access_disabled'));
+                $fallbackMessage = trim((string) ($contract['message'] ?? 'MCP access is disabled for this controller.'));
+
                 return app(\App\Mcp\Catalog\NativeToolErrorMapper::class)
                     ->fromFailurePayload(['error' => $contract], $tool, 403)
                     ->responses()
                     ->first()
-                    ?? \Laravel\Mcp\Response::error('[mcp_access_disabled] MCP access is disabled for this controller.');
+                    ?? \Laravel\Mcp\Response::error('['.$fallbackCode.'] '.$fallbackMessage);
             }
 
             return app(\App\Mcp\Catalog\NativeToolErrorMapper::class)
@@ -425,6 +428,7 @@ class McpHttpController extends Controller
             return false;
         }
         $request->setUserResolver(static fn (): ShdUser => $user);
+        $request->attributes->set('ai_agent_authenticated', true);
         $request->attributes->set('mcp_module', $module);
         $request->attributes->set('mcp_allowed_modules', [$module]);
         $request->attributes->set('ai_panel_mcp_module', $module);
@@ -435,6 +439,7 @@ class McpHttpController extends Controller
     public function prepareAiPanelRootToolContext(Request $request, ShdUser $user): bool
     {
         $request->setUserResolver(static fn (): ShdUser => $user);
+        $request->attributes->set('ai_agent_authenticated', true);
         $request->attributes->set('mcp_module', '');
         $request->attributes->remove('ai_panel_mcp_module');
         $request->attributes->set('mcp_allowed_modules', $this->allowedModulesForUser($user));
@@ -451,6 +456,7 @@ class McpHttpController extends Controller
     public function prepareAiPanelRootToolManageContext(Request $request, ShdUser $user): bool
     {
         $request->setUserResolver(static fn (): ShdUser => $user);
+        $request->attributes->set('ai_agent_authenticated', true);
         $request->attributes->set('mcp_module', '');
         $request->attributes->remove('ai_panel_mcp_module');
         $request->attributes->set('mcp_allowed_modules', $this->allowedModulesForUser($user));

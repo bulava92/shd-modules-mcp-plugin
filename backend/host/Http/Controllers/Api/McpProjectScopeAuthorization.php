@@ -377,14 +377,26 @@ trait McpProjectScopeAuthorization
                 return $this->jsonRpcError($payload, -32003, 'Controller access denied.', 403);
             }
             $controllerAccess = app(ControllerSourceAccessService::class);
-            if ($controllerAccess->mcpAccessControlled($controller) && ! $controllerAccess->mcpAccessAllowed($controller)) {
-                return $this->jsonRpcError(
-                    $payload,
-                    -32003,
-                    'MCP access is disabled for this controller.',
-                    403,
-                    ['error' => \App\Services\Agent\AgentRemoteAccessError::errorObject('mcp_access_disabled')],
-                );
+            if ($controllerAccess->mcpAccessControlled($controller)) {
+                if ($controllerAccess->isAiAgentRequest()) {
+                    if (! $controllerAccess->aiAgentAccessAllowed($controller)) {
+                        return $this->jsonRpcError(
+                            $payload,
+                            -32003,
+                            'SHD AI agents access is disabled for this controller.',
+                            403,
+                            ['error' => \App\Services\Agent\AgentRemoteAccessError::errorObject('ai_agent_access_disabled')],
+                        );
+                    }
+                } elseif (! $controllerAccess->mcpAccessAllowed($controller)) {
+                    return $this->jsonRpcError(
+                        $payload,
+                        -32003,
+                        'MCP access is disabled for this controller.',
+                        403,
+                        ['error' => \App\Services\Agent\AgentRemoteAccessError::errorObject('mcp_access_disabled')],
+                    );
+                }
             }
         }
 
