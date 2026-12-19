@@ -338,6 +338,9 @@ class McpAccessController extends Controller
             return response()->json([
                 'success' => true,
                 'status' => 'ok',
+                'diagnostic_scope' => 'internal_catalog',
+                'checks_external_ingress' => false,
+                'checks_tool_invocation' => false,
                 'duration_ms' => $duration,
                 'summary' => $this->diagnosticSummary($data['action'], $result),
                 'error' => null,
@@ -349,6 +352,9 @@ class McpAccessController extends Controller
             return response()->json([
                 'success' => false,
                 'status' => 'error',
+                'diagnostic_scope' => 'internal_catalog',
+                'checks_external_ingress' => false,
+                'checks_tool_invocation' => false,
                 'duration_ms' => $duration,
                 'summary' => [],
                 'error' => tr('Mcp_Diagnostics_InvalidResponse'),
