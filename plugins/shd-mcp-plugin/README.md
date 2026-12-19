@@ -118,7 +118,7 @@ current.
 
 ## MCP connection
 
-The package points to `https://shd.xyz.su/mcp` and requests OAuth for that MCP
+The package points to `https://tun.shd.guru/mcp` and requests OAuth for that MCP
 resource. The client stores the resulting authorization; this repository never
 contains an access token.
 

@@ -8,7 +8,7 @@ app inside another person’s ChatGPT account and never stores OAuth tokens.
 1. Open ChatGPT settings and enable Developer mode for Apps/Connectors.
 2. Create a custom app with this MCP endpoint:
 
-   `https://shd.xyz.su/mcp`
+   `https://tun.shd.guru/mcp`
 
 3. Complete the SHD OAuth sign-in and consent screen.
 4. Start a new chat or refresh the app connection.
@@ -17,8 +17,8 @@ app inside another person’s ChatGPT account and never stores OAuth tokens.
 The server publishes OAuth 2.1 discovery for the root resource and supports
 ChatGPT Client ID Metadata Documents (CIMD), PKCE S256 and the
 `private_key_jwt` token-endpoint authentication method. Keep the app URL as
-`https://shd.xyz.su/mcp`; the retired `/mcp/system-data` resource is not a
-valid replacement for the root MCP resource.
+`https://tun.shd.guru/mcp`; the legacy `https://shd.xyz.su/mcp` alias and the retired `/mcp/system-data` resource are not
+valid replacements for the canonical root MCP resource.
 
 The expected flow is:
 

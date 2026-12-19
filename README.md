@@ -41,7 +41,7 @@ After installation, start a new Codex thread so the plugin Skills are loaded.
 
 ChatGPT uses the same SHD MCP server connection, but it is added separately in
 the ChatGPT account: open Settings → Apps/Connectors → Developer mode, create
-a custom app and set the MCP URL to `https://shd.xyz.su/mcp`. Complete the SHD
+a custom app and set the MCP URL to `https://tun.shd.guru/mcp`. Complete the SHD
 OAuth flow and refresh the app after server metadata changes.
 
 The active-projects result can render an inline MCP Apps widget. It is a small

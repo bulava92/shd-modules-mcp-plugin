@@ -2,8 +2,8 @@
   "mcpServers": {
     "shd": {
       "type": "http",
-      "url": "https://shd.xyz.su/mcp",
-      "oauth_resource": "https://shd.xyz.su/mcp"
+      "url": "https://tun.shd.guru/mcp",
+      "oauth_resource": "https://tun.shd.guru/mcp"
     }
   }
 }
