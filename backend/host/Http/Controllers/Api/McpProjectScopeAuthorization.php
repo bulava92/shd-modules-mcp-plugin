@@ -377,7 +377,11 @@ trait McpProjectScopeAuthorization
                 return $this->jsonRpcError($payload, -32003, 'Controller access denied.', 403);
             }
             $controllerAccess = app(ControllerSourceAccessService::class);
-            if ($controllerAccess->mcpAccessControlled($controller)) {
+            $managesControllerMcpAccess = in_array($scopeTool, [
+                'shd_agents_get_controller_mcp_access',
+                'shd_agents_set_controller_mcp_access',
+            ], true);
+            if (! $managesControllerMcpAccess && $controllerAccess->mcpAccessControlled($controller)) {
                 if ($controllerAccess->isAiAgentRequest()) {
                     if (! $controllerAccess->aiAgentAccessAllowed($controller)) {
                         return $this->jsonRpcError(
