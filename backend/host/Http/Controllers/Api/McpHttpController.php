@@ -61,6 +61,10 @@ class McpHttpController extends Controller
 
     private ?string $validatedOauthScope = null;
 
+    private McpAccessToken|McpOauthToken|null $validatedTokenModel = null;
+
+    private ?string $validatedTokenKind = null;
+
     /** Resolve the bearer identity for maintenance checks without module authorization or last-used updates. */
     public function authenticatedMaintenanceUser(Request $request): ?ShdUser
     {
@@ -75,15 +79,154 @@ class McpHttpController extends Controller
     /** Resolve the bearer identity for internal MCP maintenance checks without touching last_used_at. */
     public function authenticatedMaintenanceUserForInternal(Request $request, string $module = ''): ?ShdUser
     {
-        $this->validatedMcpUser = null;
-        $this->mcpTokenAccessDenied = false;
-        $this->validatedOauthScope = null;
+        return $this->resolveInternalIdentity($request, $module)['user'];
+    }
+
+    /**
+     * Phase 1 of internal MCP authentication: resolve token identity & org binding in a single DB lookup
+     * without touching last_used_at or performing module authorization (for maintenance check).
+     *
+     * @return array{
+     *     resolved: bool,
+     *     deferred_preview: bool,
+     *     denied: bool,
+     *     user: ?ShdUser,
+     *     oauth_scope: ?string,
+     *     token: string,
+     *     token_model: McpAccessToken|McpOauthToken|null,
+     *     token_kind: ?string
+     * }
+     */
+    public function resolveInternalIdentity(Request $request, string $module = ''): array
+    {
+        $this->resetValidatedMcpState();
+
         $token = $this->extractToken($request);
-        if ($token === '' || ! $this->isValidMcpToken($token, trim($module), touchLastUsed: false, identityOnly: true)) {
-            return null;
+        if ($token === '') {
+            return [
+                'resolved' => false,
+                'deferred_preview' => false,
+                'denied' => false,
+                'user' => null,
+                'oauth_scope' => null,
+                'token' => '',
+                'token_model' => null,
+                'token_kind' => null,
+            ];
         }
 
-        return $this->validatedMcpUser;
+        if (str_starts_with($token, PreviewFixtureSmokePolicy::PREFIX) || str_starts_with($token, 'mcppv_')) {
+            return [
+                'resolved' => false,
+                'deferred_preview' => true,
+                'denied' => false,
+                'user' => null,
+                'oauth_scope' => null,
+                'token' => $token,
+                'token_model' => null,
+                'token_kind' => null,
+            ];
+        }
+
+        $valid = $this->isValidMcpToken($token, trim($module), touchLastUsed: false, identityOnly: true);
+
+        return [
+            'resolved' => $valid && $this->validatedMcpUser instanceof ShdUser,
+            'deferred_preview' => false,
+            'denied' => ! $valid && $this->mcpTokenAccessDenied,
+            'user' => $valid ? $this->validatedMcpUser : null,
+            'oauth_scope' => $valid ? $this->validatedOauthScope : null,
+            'token' => $token,
+            'token_model' => $valid ? $this->validatedTokenModel : null,
+            'token_kind' => $valid ? $this->validatedTokenKind : null,
+        ];
+    }
+
+    /**
+     * Phase 2 of internal MCP authentication: reuse the identity resolved in Phase 1 to check
+     * OAuth scope & module authorization and update last_used_at without a second token SELECT.
+     *
+     * @param  array{
+     *     resolved: bool,
+     *     deferred_preview: bool,
+     *     denied: bool,
+     *     user: ?ShdUser,
+     *     oauth_scope: ?string,
+     *     token: string,
+     *     token_model: McpAccessToken|McpOauthToken|null,
+     *     token_kind: ?string
+     * }  $identity
+     * @return array{authenticated: bool, denied: bool, user: ?ShdUser, oauth_scope: ?string, token: string}
+     */
+    public function finalizeInternalAuth(
+        Request $request,
+        array $identity,
+        string $module = '',
+        bool $touchLastUsed = true,
+    ): array {
+        $module = trim($module);
+
+        if ($identity['deferred_preview']) {
+            return $this->authenticateInternalRequest($request, $module, $touchLastUsed, identityOnly: false);
+        }
+
+        $user = $identity['user'];
+        if (! $identity['resolved'] || ! $user instanceof ShdUser) {
+            return [
+                'authenticated' => false,
+                'denied' => $identity['denied'],
+                'user' => null,
+                'oauth_scope' => null,
+                'token' => $identity['token'],
+            ];
+        }
+
+        if ($identity['token_kind'] === 'oauth' && ! str_contains((string) $identity['oauth_scope'], ' mcp ')) {
+            Log::warning('MCP OAuth token rejected.', ['reason' => 'scope_missing']);
+
+            return [
+                'authenticated' => false,
+                'denied' => false,
+                'user' => null,
+                'oauth_scope' => null,
+                'token' => $identity['token'],
+            ];
+        }
+
+        $this->validatedMcpUser = $user;
+        $this->validatedOauthScope = $identity['oauth_scope'];
+        $this->mcpTokenAccessDenied = false;
+
+        if (! $this->userCanReadMcp($user, $module, 'read', null, $module !== '')) {
+            Log::warning('MCP token rejected.', [
+                'reason' => 'mcp_access_denied',
+                'token_kind' => $identity['token_kind'],
+                'user_id' => $user->id,
+            ]);
+            $this->mcpTokenAccessDenied = true;
+
+            return [
+                'authenticated' => false,
+                'denied' => true,
+                'user' => null,
+                'oauth_scope' => null,
+                'token' => $identity['token'],
+            ];
+        }
+
+        $tokenModel = $identity['token_model'];
+        if ($touchLastUsed && ($tokenModel instanceof McpAccessToken || $tokenModel instanceof McpOauthToken)) {
+            $tokenModel->last_used_at = now();
+            $tokenModel->save();
+        }
+
+        return [
+            'authenticated' => true,
+            'denied' => false,
+            'user' => $user,
+            'oauth_scope' => $identity['oauth_scope'],
+            'token' => $identity['token'],
+        ];
     }
 
     /**
@@ -97,9 +240,7 @@ class McpHttpController extends Controller
         bool $touchLastUsed = true,
         bool $identityOnly = false,
     ): array {
-        $this->validatedMcpUser = null;
-        $this->mcpTokenAccessDenied = false;
-        $this->validatedOauthScope = null;
+        $this->resetValidatedMcpState();
 
         $token = $this->extractToken($request);
         if ($token === '') {
@@ -132,6 +273,15 @@ class McpHttpController extends Controller
         ];
     }
 
+    private function resetValidatedMcpState(): void
+    {
+        $this->validatedMcpUser = null;
+        $this->mcpTokenAccessDenied = false;
+        $this->validatedOauthScope = null;
+        $this->validatedTokenModel = null;
+        $this->validatedTokenKind = null;
+    }
+
     public function extractBearerToken(Request $request): string
     {
         return $this->extractToken($request);
@@ -162,21 +312,16 @@ class McpHttpController extends Controller
 
     public function resolveExternalRootUrl(Request $request, string $externalPrefix = ''): ?string
     {
-        $rawPrefix = trim($externalPrefix !== '' ? $externalPrefix : (string) $request->header('X-SHD-MCP-External-Prefix', ''));
-        $normalizedPrefix = '';
-        if ($rawPrefix !== '' && $rawPrefix !== '/') {
-            $candidate = '/'.trim($rawPrefix, '/');
-            if (preg_match('~^/[A-Za-z0-9_-]+$~', $candidate) === 1) {
-                $normalizedPrefix = $candidate;
+        $normalizedPrefix = $this->normalizeExternalPrefix($request, $externalPrefix);
+
+        if ($request->attributes->get('mcp_internal_service_authenticated') === true) {
+            $forwardedProto = strtolower(trim(explode(',', (string) $request->header('X-Forwarded-Proto', ''))[0]));
+            $forwardedHost = trim(explode(',', (string) $request->header('X-Forwarded-Host', ''))[0]);
+            if ($forwardedHost !== '' && preg_match('/\A[A-Za-z0-9.-]+(?::\d{1,5})?\z/D', $forwardedHost) === 1) {
+                $scheme = in_array($forwardedProto, ['http', 'https'], true) ? $forwardedProto : $request->getScheme();
+
+                return $scheme.'://'.$forwardedHost.$normalizedPrefix;
             }
-        }
-
-        $forwardedProto = strtolower(trim(explode(',', (string) $request->header('X-Forwarded-Proto', ''))[0]));
-        $forwardedHost = trim(explode(',', (string) $request->header('X-Forwarded-Host', ''))[0]);
-        if ($forwardedHost !== '' && preg_match('/\A[A-Za-z0-9.-]+(?::\d{1,5})?\z/D', $forwardedHost) === 1) {
-            $scheme = in_array($forwardedProto, ['http', 'https'], true) ? $forwardedProto : $request->getScheme();
-
-            return $scheme.'://'.$forwardedHost.$normalizedPrefix;
         }
 
         if ($normalizedPrefix !== '') {
@@ -195,14 +340,7 @@ class McpHttpController extends Controller
         string $externalPath = '',
     ): string {
         $module = trim($module);
-        $rawPrefix = trim($externalPrefix !== '' ? $externalPrefix : (string) $request->header('X-SHD-MCP-External-Prefix', ''));
-        $normalizedPrefix = '';
-        if ($rawPrefix !== '' && $rawPrefix !== '/') {
-            $candidate = '/'.trim($rawPrefix, '/');
-            if (preg_match('~^/[A-Za-z0-9_-]+$~', $candidate) === 1) {
-                $normalizedPrefix = $candidate;
-            }
-        }
+        $normalizedPrefix = $this->normalizeExternalPrefix($request, $externalPrefix);
 
         $normalizedExternalPath = rtrim(trim($externalPath), '/');
         $isModuleRoot = $module !== '' && (
@@ -221,9 +359,27 @@ class McpHttpController extends Controller
         $base = $externalRoot !== null
             ? rtrim($externalRoot, '/')
             : rtrim($request->getSchemeAndHttpHost() ?: (string) config('app.url'), '/');
+        if ($normalizedPrefix !== '' && str_starts_with($relativePath, $normalizedPrefix.'/')) {
+            $relativePath = substr($relativePath, strlen($normalizedPrefix));
+        }
         $metadataUrl = $base.'/'.ltrim($relativePath, '/');
 
         return 'Bearer resource_metadata="'.$metadataUrl.'", scope="mcp"';
+    }
+
+    private function normalizeExternalPrefix(Request $request, string $externalPrefix): string
+    {
+        $isTrustedInternal = $request->attributes->get('mcp_internal_service_authenticated') === true;
+        $rawPrefix = trim($externalPrefix !== ''
+            ? $externalPrefix
+            : ($isTrustedInternal ? (string) $request->header('X-SHD-MCP-External-Prefix', '') : ''));
+        if ($rawPrefix === '' || $rawPrefix === '/') {
+            return '';
+        }
+
+        $candidate = '/'.trim($rawPrefix, '/');
+
+        return preg_match('~^/[A-Za-z0-9_-]+$~', $candidate) === 1 ? $candidate : '';
     }
 
     public function discussionAttachment(Request $request, string $resource, int $attachment, string $kind): Response
@@ -321,7 +477,6 @@ class McpHttpController extends Controller
         }
         $request->attributes->set('mcp_oauth_scope', $this->validatedOauthScope);
         $request->attributes->set('mcp_token', $token);
-        $request->attributes->set('mcp_oauth_scope', $this->validatedOauthScope);
         $request->attributes->set('mcp_module', $module);
         $request->attributes->set(
             'mcp_allowed_modules',
@@ -791,7 +946,7 @@ class McpHttpController extends Controller
     {
         $generation = (string) getenv('SHD_PREVIEW_HEADLESS_GENERATION');
         $url = (string) config('app.url');
-        $isInternal = $request->attributes->get('mcp_internal_authenticated') === true;
+        $isInternal = $request->attributes->get('mcp_internal_service_authenticated') === true;
         $externalSchemeAndHost = $isInternal
             ? ($this->resolveExternalRootUrl($request, '') ?? $request->getSchemeAndHttpHost())
             : $request->getSchemeAndHttpHost();
@@ -920,7 +1075,7 @@ class McpHttpController extends Controller
                 return false;
             }
             [$policy, $fixture] = $entry;
-            $isInternal = $request->attributes->get('mcp_internal_authenticated') === true;
+            $isInternal = $request->attributes->get('mcp_internal_service_authenticated') === true;
             $effectiveContent = $isInternal
                 ? (string) $request->attributes->get('mcp_internal_preview_rpc_json', '')
                 : (string) $request->getContent();
@@ -1010,6 +1165,8 @@ class McpHttpController extends Controller
             }
 
             $this->validatedMcpUser = $user;
+            $this->validatedTokenModel = null;
+            $this->validatedTokenKind = 'static';
 
             return true;
         }
@@ -1045,6 +1202,8 @@ class McpHttpController extends Controller
         }
 
         $this->validatedMcpUser = $token->user;
+        $this->validatedTokenModel = $token;
+        $this->validatedTokenKind = 'access';
 
         if ($touchLastUsed) {
             $token->last_used_at = now();
@@ -1107,6 +1266,8 @@ class McpHttpController extends Controller
         }
 
         $this->validatedMcpUser = $token->user;
+        $this->validatedTokenModel = $token;
+        $this->validatedTokenKind = 'oauth';
 
         if ($touchLastUsed) {
             $token->last_used_at = now();
