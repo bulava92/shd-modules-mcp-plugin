@@ -68,16 +68,162 @@ class McpHttpController extends Controller
         if ($route === null || ! in_array(LaravelMcpHttp::class, $route->gatherMiddleware(), true)) {
             return null;
         }
+
+        return $this->authenticatedMaintenanceUserForInternal($request, trim((string) $request->route('module')));
+    }
+
+    /** Resolve the bearer identity for internal MCP maintenance checks without touching last_used_at. */
+    public function authenticatedMaintenanceUserForInternal(Request $request, string $module = ''): ?ShdUser
+    {
         $this->validatedMcpUser = null;
         $this->mcpTokenAccessDenied = false;
         $this->validatedOauthScope = null;
         $token = $this->extractToken($request);
-        $module = trim((string) $request->route('module'));
-        if ($token === '' || ! $this->isValidMcpToken($token, $module, touchLastUsed: false, identityOnly: true)) {
+        if ($token === '' || ! $this->isValidMcpToken($token, trim($module), touchLastUsed: false, identityOnly: true)) {
             return null;
         }
 
         return $this->validatedMcpUser;
+    }
+
+    /**
+     * Authenticate an internal MCP request (Bearer / OAuth / static / preview token + org binding + route access).
+     *
+     * @return array{authenticated: bool, denied: bool, user: ?ShdUser, oauth_scope: ?string, token: string}
+     */
+    public function authenticateInternalRequest(
+        Request $request,
+        string $module = '',
+        bool $touchLastUsed = true,
+        bool $identityOnly = false,
+    ): array {
+        $this->validatedMcpUser = null;
+        $this->mcpTokenAccessDenied = false;
+        $this->validatedOauthScope = null;
+
+        $token = $this->extractToken($request);
+        if ($token === '') {
+            return [
+                'authenticated' => false,
+                'denied' => false,
+                'user' => null,
+                'oauth_scope' => null,
+                'token' => '',
+            ];
+        }
+
+        $valid = $this->isValidMcpToken($token, trim($module), $touchLastUsed, $identityOnly);
+        if (! $valid || ! $this->validatedMcpUser instanceof ShdUser) {
+            return [
+                'authenticated' => false,
+                'denied' => $this->mcpTokenAccessDenied,
+                'user' => null,
+                'oauth_scope' => null,
+                'token' => $token,
+            ];
+        }
+
+        return [
+            'authenticated' => true,
+            'denied' => false,
+            'user' => $this->validatedMcpUser,
+            'oauth_scope' => $this->validatedOauthScope,
+            'token' => $token,
+        ];
+    }
+
+    public function extractBearerToken(Request $request): string
+    {
+        return $this->extractToken($request);
+    }
+
+    public function isKnownMcpModule(string $module): bool
+    {
+        $module = trim($module);
+
+        return $module !== '' && in_array($module, $this->modules(), true);
+    }
+
+    /** @return list<string> */
+    public function knownMcpModules(): array
+    {
+        return $this->modules();
+    }
+
+    public function canUserReadMcp(
+        ShdUser $user,
+        string $module = '',
+        string $access = 'read',
+        mixed $subject = null,
+        bool $scopeProbe = false,
+    ): bool {
+        return $this->userCanReadMcp($user, $module, $access, $subject, $scopeProbe);
+    }
+
+    public function resolveExternalRootUrl(Request $request, string $externalPrefix = ''): ?string
+    {
+        $rawPrefix = trim($externalPrefix !== '' ? $externalPrefix : (string) $request->header('X-SHD-MCP-External-Prefix', ''));
+        $normalizedPrefix = '';
+        if ($rawPrefix !== '' && $rawPrefix !== '/') {
+            $candidate = '/'.trim($rawPrefix, '/');
+            if (preg_match('~^/[A-Za-z0-9_-]+$~', $candidate) === 1) {
+                $normalizedPrefix = $candidate;
+            }
+        }
+
+        $forwardedProto = strtolower(trim(explode(',', (string) $request->header('X-Forwarded-Proto', ''))[0]));
+        $forwardedHost = trim(explode(',', (string) $request->header('X-Forwarded-Host', ''))[0]);
+        if ($forwardedHost !== '' && preg_match('/\A[A-Za-z0-9.-]+(?::\d{1,5})?\z/D', $forwardedHost) === 1) {
+            $scheme = in_array($forwardedProto, ['http', 'https'], true) ? $forwardedProto : $request->getScheme();
+
+            return $scheme.'://'.$forwardedHost.$normalizedPrefix;
+        }
+
+        if ($normalizedPrefix !== '') {
+            $base = rtrim($request->getSchemeAndHttpHost() ?: (string) config('app.url'), '/');
+
+            return $base.$normalizedPrefix;
+        }
+
+        return null;
+    }
+
+    public function buildWwwAuthenticateHeader(
+        Request $request,
+        string $module = '',
+        string $externalPrefix = '',
+        string $externalPath = '',
+    ): string {
+        $module = trim($module);
+        $rawPrefix = trim($externalPrefix !== '' ? $externalPrefix : (string) $request->header('X-SHD-MCP-External-Prefix', ''));
+        $normalizedPrefix = '';
+        if ($rawPrefix !== '' && $rawPrefix !== '/') {
+            $candidate = '/'.trim($rawPrefix, '/');
+            if (preg_match('~^/[A-Za-z0-9_-]+$~', $candidate) === 1) {
+                $normalizedPrefix = $candidate;
+            }
+        }
+
+        $normalizedExternalPath = rtrim(trim($externalPath), '/');
+        $isModuleRoot = $module !== '' && (
+            $request->routeIs('mcp.module.root')
+            || $normalizedExternalPath === '/'.$module.'/mcp'
+            || ($normalizedPrefix !== '' && $normalizedExternalPath === $normalizedPrefix.'/'.$module.'/mcp')
+        );
+
+        $relativePath = $module === ''
+            ? route('mcp.oauth.protected_resource_metadata', [], false)
+            : ($isModuleRoot
+                ? route('mcp.oauth.protected_resource_metadata.module_root', ['module' => $module], false)
+                : route('mcp.oauth.protected_resource_metadata.module', ['module' => $module], false));
+
+        $externalRoot = $this->resolveExternalRootUrl($request, $normalizedPrefix);
+        $base = $externalRoot !== null
+            ? rtrim($externalRoot, '/')
+            : rtrim($request->getSchemeAndHttpHost() ?: (string) config('app.url'), '/');
+        $metadataUrl = $base.'/'.ltrim($relativePath, '/');
+
+        return 'Bearer resource_metadata="'.$metadataUrl.'", scope="mcp"';
     }
 
     public function discussionAttachment(Request $request, string $resource, int $attachment, string $kind): Response
@@ -523,6 +669,7 @@ class McpHttpController extends Controller
         array $arguments,
         int $durationMs,
         \Laravel\Mcp\Response|\Laravel\Mcp\ResponseFactory|string $response,
+        ?string $attemptId = null,
     ): void {
         $responses = $response instanceof \Laravel\Mcp\ResponseFactory
             ? $response->responses()
@@ -553,18 +700,23 @@ class McpHttpController extends Controller
             'params' => ['name' => $tool, 'arguments' => $arguments],
         ];
 
-        Log::info('mcp_tool_call', [
+        $logContext = [
             'tool' => $tool,
             'module' => $module !== '' ? $module : 'all',
             'duration_ms' => $durationMs,
             'response_status' => 200,
-        ]);
+        ];
+        if ($attemptId !== null && $attemptId !== '') {
+            $logContext['attempt_id'] = $attemptId;
+        }
+        Log::info('mcp_tool_call', $logContext);
         $this->auditToolCall(
             trim((string) $request->attributes->get('mcp_token', '')),
             $payload,
             $module,
             $durationMs,
             ['status' => 200, 'body' => is_string($body) ? $body : ''],
+            $attemptId,
         );
 
         if ($durationMs >= 1000) {
@@ -639,16 +791,31 @@ class McpHttpController extends Controller
     {
         $generation = (string) getenv('SHD_PREVIEW_HEADLESS_GENERATION');
         $url = (string) config('app.url');
+        $isInternal = $request->attributes->get('mcp_internal_authenticated') === true;
+        $externalSchemeAndHost = $isInternal
+            ? ($this->resolveExternalRootUrl($request, '') ?? $request->getSchemeAndHttpHost())
+            : $request->getSchemeAndHttpHost();
+        $externalPath = $isInternal
+            ? trim((string) $request->attributes->get('mcp_internal_external_path', ''))
+            : $request->getPathInfo();
+        $routeOk = $isInternal
+            ? ($externalPath === '/mcp' && trim((string) $request->attributes->get('mcp_internal_external_prefix', '')) === '')
+            : ($request->routeIs('mcp.endpoint') && $externalPath === '/mcp');
+
         if ($identityOnly || $module !== '' || config('app.env') !== 'preview'
             || getenv('SHD_PREVIEW_ISOLATED') !== '1'
             || ! preg_match('/\A[a-f0-9]{32}\z/D', $generation)
             || ! preg_match('/\Amcppv_[A-Za-z0-9_-]{43}\z/D', $given)
             || ! preg_match('~\Ahttps://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.preview\.shd\.guru\z~D', $url)
-            || $request->getSchemeAndHttpHost() !== $url
-            || $request->getPathInfo() !== '/mcp'
-            || ! $request->routeIs('mcp.endpoint') || ! $request->isMethod('POST')
+            || $externalSchemeAndHost !== $url
+            || ! $routeOk || ! $request->isMethod('POST')
             || ! $request->isJson() || (string) $request->getQueryString() !== '') {
             return false;
+        }
+        if ($isInternal) {
+            $rpcMethod = trim((string) $request->attributes->get('mcp_internal_rpc_method', ''));
+
+            return in_array($rpcMethod, ['initialize', 'notifications/initialized', 'tools/list'], true);
         }
         $payload = json_decode((string) $request->getContent(), false);
         return $payload instanceof \stdClass && ($payload->jsonrpc ?? null) === '2.0'
@@ -753,9 +920,22 @@ class McpHttpController extends Controller
                 return false;
             }
             [$policy, $fixture] = $entry;
+            $isInternal = $request->attributes->get('mcp_internal_authenticated') === true;
+            $effectiveContent = $isInternal
+                ? (string) $request->attributes->get('mcp_internal_preview_rpc_json', '')
+                : (string) $request->getContent();
+            $effectiveHost = $isInternal
+                ? ($this->resolveExternalRootUrl($request, '') ?? $request->getSchemeAndHttpHost())
+                : $request->getSchemeAndHttpHost();
+            $effectivePath = $isInternal
+                ? trim((string) $request->attributes->get('mcp_internal_external_path', ''))
+                : $request->getPathInfo();
+            $effectiveRouteName = $isInternal
+                ? ($effectivePath === '/mcp' ? 'mcp.endpoint' : '')
+                : (string) $request->route()?->getName();
             if (! $policy->permits(
-                (string) $request->getContent(), $request->getSchemeAndHttpHost(), $request->getPathInfo(),
-                $request->getMethod(), (string) $request->route()?->getName(), (string) $request->getQueryString(),
+                $effectiveContent, $effectiveHost, $effectivePath,
+                $request->getMethod(), $effectiveRouteName, (string) $request->getQueryString(),
                 $request->header('X-Organization-Id'), (string) config('app.env'), $fixture['generation'],
                 getenv('SHD_PREVIEW_ISOLATED') === '1',
             ) || ! $this->previewLeaseStateActive($fixture['generation'], true)) {

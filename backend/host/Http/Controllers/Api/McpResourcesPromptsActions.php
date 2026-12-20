@@ -1046,7 +1046,7 @@ trait McpResourcesPromptsActions
         ));
     }
 
-    private function auditToolCall(string $token, array $payload, string $module, int $durationMs, array $result): void
+    private function auditToolCall(string $token, array $payload, string $module, int $durationMs, array $result, ?string $attemptId = null): void
     {
         $tool = trim((string) ($payload['params']['name'] ?? ''));
         if ($tool === '') {
@@ -1066,7 +1066,7 @@ trait McpResourcesPromptsActions
             $errorMapper = app(\App\Mcp\Catalog\NativeToolErrorMapper::class);
             $responseStatus = (int) ($result['status'] ?? 500);
 
-            Log::warning('mcp_tool_failed', [
+            $failedContext = [
                 'tool' => $tool,
                 'module' => $module !== '' ? $module : 'all',
                 'stage' => $responseStatus >= 400 ? 'http_response' : 'tool_result',
@@ -1076,9 +1076,16 @@ trait McpResourcesPromptsActions
                 'controller_id' => $this->normalizedMcpAuditIdentifier($arguments['controller_id'] ?? $arguments['controller'] ?? null),
                 'request_id' => (string) request()->attributes->get('request_id', ''),
                 'correlation_id' => (string) request()->attributes->get('correlation_id', ''),
-            ]);
+            ];
+            if ($attemptId !== null && $attemptId !== '') {
+                $failedContext['attempt_id'] = $attemptId;
+            }
+            Log::warning('mcp_tool_failed', $failedContext);
         }
         $user = $this->auditUserForToken($token, $module);
+        if (! $user instanceof ShdUser && request()->user() instanceof ShdUser) {
+            $user = request()->user();
+        }
         $auditContext = [];
         if (! $failed && $tool === 'shd_export_finance_document_pdf') {
             $scope = $this->mcpEntityProjectScope($tool, is_array($payload['params']['arguments'] ?? null) ? $payload['params']['arguments'] : []);
@@ -1111,6 +1118,9 @@ trait McpResourcesPromptsActions
             'request_id' => (string) request()->attributes->get('request_id', ''),
             'correlation_id' => (string) request()->attributes->get('correlation_id', ''),
         ];
+        if ($attemptId !== null && $attemptId !== '') {
+            $auditMeta['attempt_id'] = $attemptId;
+        }
         if ($auditContext !== []) {
             $auditMeta['document_type'] = $auditContext['document_type'];
             $auditMeta['document_id'] = $auditContext['document_id'];
@@ -1129,7 +1139,24 @@ trait McpResourcesPromptsActions
             $auditPayload['project_code'] = $auditContext['project_code'];
         }
 
-        app(SystemActivityLogService::class)->log('mcp.tool.call', $auditPayload);
+        $logged = false;
+        try {
+            $logged = app(SystemActivityLogService::class)->log('mcp.tool.call', $auditPayload);
+        } catch (\Throwable $e) {
+            Log::warning('mcp_activity_log_exception', [
+                'tool' => $tool,
+                'attempt_id' => $attemptId,
+                'correlation_id' => (string) request()->attributes->get('correlation_id', ''),
+                'error' => $e->getMessage(),
+            ]);
+        }
+        if (! $logged) {
+            Log::warning('mcp_activity_log_failed', [
+                'tool' => $tool,
+                'attempt_id' => $attemptId,
+                'correlation_id' => (string) request()->attributes->get('correlation_id', ''),
+            ]);
+        }
     }
 
     private function normalizedMcpAuditIdentifier(mixed $value): ?string
