@@ -589,25 +589,53 @@ trait McpHttpAccessAuthorization
     }
 
     /** Resolve facade calls to their actual target for edge authorization. */
-    private function mcpAuthorizationPayload(array $payload): array
+    private function mcpAuthorizationPayload(array $payload): ?array
     {
         if ($this->payloadMethod($payload) !== 'tools/call') {
             return $payload;
         }
 
         $params = is_array($payload['params'] ?? null) ? $payload['params'] : [];
-        if (! in_array(trim((string) ($params['name'] ?? '')), ['shd_mcp_read', 'shd_mcp_write'], true)) {
+        $facades = ['shd_mcp_read', 'shd_mcp_write'];
+        if (! in_array($params['name'] ?? null, $facades, true)) {
             return $payload;
         }
 
-        $facadeArguments = is_array($params['arguments'] ?? null) ? $params['arguments'] : [];
-        $tool = trim((string) ($facadeArguments['tool_name'] ?? ''));
-        $arguments = $facadeArguments['arguments'] ?? null;
-        if ($tool === '' || ! is_array($arguments)) {
-            return $payload;
+        $outer = is_array($params['arguments'] ?? null) ? $params['arguments'] : [];
+        $target = is_string($outer['tool_name'] ?? null) ? trim($outer['tool_name']) : '';
+        $arguments = array_key_exists('arguments', $outer) ? $outer['arguments'] : [];
+        $type = static fn (array $fields, string $key): string => array_key_exists($key, $fields)
+            ? gettype($fields[$key]) : 'absent';
+        $inner = is_array($arguments) ? $arguments : [];
+        $shape = [
+            'arguments_type' => $type($params, 'arguments'),
+            'tool_name_type' => $type($outer, 'tool_name'),
+            'inner_arguments_type' => $type($outer, 'arguments'),
+            'outer_project_type' => $type($outer, 'project'),
+            'outer_project_code_type' => $type($outer, 'project_code'),
+            'inner_project_type' => $type($inner, 'project'),
+            'inner_project_code_type' => $type($inner, 'project_code'),
+        ];
+        $reason = match (true) {
+            $target === '' => 'missing_target',
+            in_array($target, $facades, true) => 'nested_facade',
+            ! is_array($arguments) || ($arguments !== [] && array_is_list($arguments)) => 'invalid_arguments',
+            // A compound project selector cannot be resolved as a project reference.
+            is_array($inner['project_code'] ?? null) || is_array($inner['project'] ?? null) => 'invalid_arguments',
+            default => null,
+        };
+        if ($reason !== null) {
+            \Illuminate\Support\Facades\Log::warning('mcp_facade_payload_rejected', [
+                'reason' => $reason,
+                'facade_shape' => $shape,
+            ]);
+
+            return null;
         }
 
-        $payload['params']['name'] = $tool;
+        $payload['facade'] = $params['name'];
+        $payload['facade_shape'] = $shape;
+        $payload['params']['name'] = $target;
         $payload['params']['arguments'] = $arguments;
 
         return $payload;

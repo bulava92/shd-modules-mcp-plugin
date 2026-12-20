@@ -50,6 +50,8 @@ trait McpResourcesPromptsActions
 {
     use McpToolProjectScope;
 
+    private const SHARED_READ_FACADES = ['shd_resources_get', 'shd_prompt_get'];
+
     /** @return array{known:bool,project:string} */
     private function mcpNoteSpaceProjectScope(int $spaceId): array
     {
@@ -560,6 +562,11 @@ trait McpResourcesPromptsActions
     private function mcpToolModule(string $tool, array $arguments): string
     {
         $tool = strtolower(trim($tool));
+        // Preserve project and transport checks here. The selected resource or
+        // prompt enforces its own module scope after resolving the selector.
+        if (in_array($tool, self::SHARED_READ_FACADES, true)) {
+            return 'shared';
+        }
         if ($tool === 'shd_list_short_links') {
             return 'short-links';
         }
@@ -1046,11 +1053,11 @@ trait McpResourcesPromptsActions
         ));
     }
 
-    private function auditToolCall(string $token, array $payload, string $module, int $durationMs, array $result, ?string $attemptId = null): void
+    private function auditToolCall(string $token, array $payload, string $module, int $durationMs, array $result, ?string $attemptId = null): bool
     {
         $tool = trim((string) ($payload['params']['name'] ?? ''));
         if ($tool === '') {
-            return;
+            return true;
         }
 
         $body = json_decode((string) ($result['body'] ?? ''), true);
@@ -1140,14 +1147,18 @@ trait McpResourcesPromptsActions
         }
 
         $logged = false;
+        $auditException = null;
         try {
             $logged = app(SystemActivityLogService::class)->log('mcp.tool.call', $auditPayload);
         } catch (\Throwable $e) {
+            $auditException = $e;
+            $code = $e->getCode();
             Log::warning('mcp_activity_log_exception', [
                 'tool' => $tool,
                 'attempt_id' => $attemptId,
                 'correlation_id' => (string) request()->attributes->get('correlation_id', ''),
-                'error' => $e->getMessage(),
+                'error_class' => $e::class,
+                'error_code' => is_int($code) || is_string($code) ? (string) $code : '',
             ]);
         }
         if (! $logged) {
@@ -1155,8 +1166,21 @@ trait McpResourcesPromptsActions
                 'tool' => $tool,
                 'attempt_id' => $attemptId,
                 'correlation_id' => (string) request()->attributes->get('correlation_id', ''),
+                'reason' => $auditException !== null ? $auditException::class : 'returned_false',
             ]);
         }
+
+        if (app()->bound('request')) {
+            $currentRequest = request();
+            $currentRequest->attributes->set('mcp_audit_activity_log_ok', $logged);
+            if ($auditException !== null) {
+                $currentRequest->attributes->set('mcp_audit_activity_log_exception', $auditException);
+            } else {
+                $currentRequest->attributes->remove('mcp_audit_activity_log_exception');
+            }
+        }
+
+        return $logged;
     }
 
     private function normalizedMcpAuditIdentifier(mixed $value): ?string

@@ -349,20 +349,17 @@ class McpHttpController extends Controller
             || ($normalizedPrefix !== '' && $normalizedExternalPath === $normalizedPrefix.'/'.$module.'/mcp')
         );
 
-        $relativePath = $module === ''
-            ? route('mcp.oauth.protected_resource_metadata', [], false)
-            : ($isModuleRoot
-                ? route('mcp.oauth.protected_resource_metadata.module_root', ['module' => $module], false)
-                : route('mcp.oauth.protected_resource_metadata.module', ['module' => $module], false));
+        // The internal FPM pool deliberately does not register public OAuth routes.
+        $resource = $module === '' ? 'mcp' : ($isModuleRoot
+            ? rawurlencode($module).'/mcp'
+            : 'mcp/'.rawurlencode($module));
+        $relativePath = '/.well-known/oauth-protected-resource/'.$resource;
 
         $externalRoot = $this->resolveExternalRootUrl($request, $normalizedPrefix);
         $base = $externalRoot !== null
             ? rtrim($externalRoot, '/')
             : rtrim($request->getSchemeAndHttpHost() ?: (string) config('app.url'), '/');
-        if ($normalizedPrefix !== '' && str_starts_with($relativePath, $normalizedPrefix.'/')) {
-            $relativePath = substr($relativePath, strlen($normalizedPrefix));
-        }
-        $metadataUrl = $base.'/'.ltrim($relativePath, '/');
+        $metadataUrl = $base.$relativePath;
 
         return 'Bearer resource_metadata="'.$metadataUrl.'", scope="mcp"';
     }
@@ -478,10 +475,15 @@ class McpHttpController extends Controller
         $request->attributes->set('mcp_oauth_scope', $this->validatedOauthScope);
         $request->attributes->set('mcp_token', $token);
         $request->attributes->set('mcp_module', $module);
-        $request->attributes->set(
-            'mcp_allowed_modules',
-            $user instanceof ShdUser ? $this->allowedModulesForUser($user) : [],
-        );
+        $request->attributes->set('mcp_read_cache_enabled', true);
+        try {
+            $request->attributes->set(
+                'mcp_allowed_modules',
+                $user instanceof ShdUser ? $this->allowedModulesForUser($user) : [],
+            );
+        } finally {
+            $request->attributes->remove('mcp_read_cache_enabled');
+        }
 
         if (! $request->isJson()) {
             return $this->decorateLaravelMcpResponse($request, response()->json([
@@ -573,10 +575,14 @@ class McpHttpController extends Controller
         $previousUser = $guard->user();
         $guard->setUser($user);
         try {
+            if (in_array($rpcMethod, ['tools/list', 'resources/list', 'resources/templates/list', 'prompts/list', 'resources/read', 'prompts/get', 'initialize', 'server/discover'], true)) {
+                $request->attributes->set('mcp_read_cache_enabled', true);
+            }
             $response = $isLegacyProtocolRequest
                 ? $next($request)
                 : app(ValidateMcpHeaders::class)->handle($request, $next);
         } finally {
+            $request->attributes->remove('mcp_read_cache_enabled');
             if ($previousUser instanceof Authenticatable) {
                 $guard->setUser($previousUser);
             } elseif (method_exists($guard, 'forgetUser')) {
@@ -683,6 +689,16 @@ class McpHttpController extends Controller
 
     public function authorizeNativeTool(Request $request, string $tool, array $arguments): ?\Laravel\Mcp\Response
     {
+        return $this->authorizeNativeOperation($request, $tool, $arguments, false);
+    }
+
+    public function authorizeNativeResourceTool(Request $request, string $tool, array $arguments): ?\Laravel\Mcp\Response
+    {
+        return $this->authorizeNativeOperation($request, $tool, $arguments, true);
+    }
+
+    private function authorizeNativeOperation(Request $request, string $tool, array $arguments, bool $resourceRead): ?\Laravel\Mcp\Response
+    {
         $user = $request->user();
         $scope = $request->attributes->get('mcp_oauth_scope');
         $this->validatedOauthScope = is_string($scope) ? $scope : null;
@@ -700,10 +716,18 @@ class McpHttpController extends Controller
                 'arguments' => $arguments,
             ],
         ]);
+        if ($payload === null) {
+            return \Laravel\Mcp\Response::error('[invalid_arguments] MCP arguments are invalid.');
+        }
         $module = trim((string) $request->attributes->get('mcp_module', ''));
         $error = $this->mcpNativeOperationError($payload, $module);
         if ($error === null) {
             return null;
+        }
+
+        // Preserve the selector failure before tool responses lose their HTTP status.
+        if ($resourceRead && in_array($error['status'] ?? null, [403, 404, 422], true)) {
+            throw \App\Mcp\Catalog\McpSelectorException::withMessages(['uri' => 'Resource not found.']);
         }
 
         return $this->nativeToolAuthorizationFailureResponse($error, $tool);
@@ -814,6 +838,10 @@ class McpHttpController extends Controller
         $message = is_array($decoded) && is_array($decoded['error'] ?? null)
             ? trim((string) ($decoded['error']['message'] ?? ''))
             : '';
+
+        if (($error['status'] ?? null) === 403) {
+            throw \App\Mcp\Catalog\McpSelectorException::withMessages(['uri' => $message !== '' ? $message : 'MCP resource access denied.']);
+        }
 
         return \Laravel\Mcp\Response::error($message !== '' ? $message : 'MCP resource access denied.');
     }

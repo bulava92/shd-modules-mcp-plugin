@@ -1031,7 +1031,7 @@ trait McpDomainExecutionAccessOperations
 
             return 'edit';
         }
-        if ($tool === 'shd_agents_terminal_safe_command') {
+        if ($tool === 'shd_agents_terminal_safe_command' || in_array($tool, self::SHARED_READ_FACADES, true)) {
             return 'read';
         }
         $commentOperation = match ($module) {

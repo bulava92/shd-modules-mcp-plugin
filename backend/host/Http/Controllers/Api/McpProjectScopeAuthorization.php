@@ -189,11 +189,13 @@ trait McpProjectScopeAuthorization
                 )) {
                 Log::warning('mcp_project_scope_access_denied', [
                     'method' => $method,
-                    'tool' => $tool !== '' ? $tool : null,
+                    'tool' => $payload['facade'] ?? ($tool !== '' ? $tool : null),
                     'module' => $scopeModule,
                     'required_access' => $requiredAccess,
-                    'project' => trim((string) ($scope['project'] ?? '')) ?: null,
-                    'user_id' => (int) $user->getKey(),
+                    ...(isset($payload['facade_shape']) ? ['facade_shape' => $payload['facade_shape']] : [
+                        'project' => trim((string) ($scope['project'] ?? '')) ?: null,
+                        'user_id' => (int) $user->getKey(),
+                    ]),
                 ]);
 
                 return $this->jsonRpcError($payload, -32003, 'MCP module access denied.', 403);
