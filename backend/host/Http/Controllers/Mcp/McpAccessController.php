@@ -15,6 +15,7 @@ use App\Models\Users\ShdUser;
 use App\Services\Access\AccessDecisionService;
 use App\Services\Audit\SystemActivityLogService;
 use App\Services\Mcp\McpApiAccessBootstrapService;
+use App\Services\Mcp\McpBatchAccessService;
 use App\Services\Media\McpLogoDownloadService;
 use App\Services\Organizations\CurrentOrganizationResolver;
 use App\Services\Organizations\OrganizationModuleAccess;
@@ -317,11 +318,16 @@ class McpAccessController extends Controller
         $data = $request->validate(['action' => ['required', 'string'], 'token_id' => ['required', 'integer', 'min:1']]);
         abort_unless(in_array($data['action'], self::DIAGNOSTIC_ACTIONS, true), 422);
         $token = $this->ownsActiveToken((int) $user->id, (int) $data['token_id']);
+        $currentOrganizationId = app(CurrentOrganizationResolver::class)->currentOrganizationId($user, $request);
         abort_unless($token instanceof McpAccessToken
-            && (int) $token->organization_id === app(CurrentOrganizationResolver::class)->currentOrganizationId($user, $request), 403);
+            && $currentOrganizationId !== null
+            && $currentOrganizationId > 0
+            && (int) $token->organization_id === $currentOrganizationId, 403);
         $started = hrtime(true);
         $originalRequest = app('request');
         $diagnosticRequest = Request::createFrom($request);
+        $diagnosticRequest->headers->remove('Authorization');
+        $diagnosticRequest->headers->remove('X-Mcp-Token');
         $diagnosticRequest->setUserResolver(static fn (): ShdUser => $user);
         abort_unless($mcpController->bindTokenOrganization($diagnosticRequest, $user, (int) $token->organization_id), 403);
         $diagnosticRequest->attributes->set('mcp_token_prefix', (string) $token->token_prefix);
@@ -331,8 +337,7 @@ class McpAccessController extends Controller
         app()->instance('request', $diagnosticRequest);
 
         try {
-            $diagnosticRequest->attributes->set('mcp_allowed_modules', $mcpController->allowedModulesForUser($user));
-            $result = $this->diagnosticResult($data['action'], app(NativeCatalog::class));
+            $result = $this->diagnosticResult($data['action'], $diagnosticRequest, $user, $mcpController);
             $duration = (int) round((hrtime(true) - $started) / 1000000);
 
             return response()->json([
@@ -360,6 +365,8 @@ class McpAccessController extends Controller
                 'error' => tr('Mcp_Diagnostics_InvalidResponse'),
             ], 500);
         } finally {
+            $diagnosticRequest->attributes->remove('mcp_read_cache_enabled');
+            OrganizationModuleAccess::forgetCache();
             app()->instance('request', $originalRequest);
         }
     }
@@ -468,24 +475,87 @@ class McpAccessController extends Controller
         ];
     }
 
-    private function diagnosticResult(string $action, NativeCatalog $catalog): array
-    {
-        $tools = $catalog->toolsForRequest(request());
-        $resources = $catalog->resourcesForRequest(request());
-        $prompts = $catalog->promptsForRequest(request());
+    private function diagnosticResult(
+        string $action,
+        Request $diagnosticRequest,
+        ShdUser $user,
+        McpHttpController $mcpController,
+    ): array {
+        if ($action === 'ping') {
+            return [];
+        }
 
-        return match ($action) {
-            'ping' => [],
-            'server/discover' => [
+        if ($action === 'server/discover') {
+            return [
                 'supportedVersions' => ProtocolVersion::serverSupported(),
                 'capabilities' => ['tools' => ['listChanged' => false], 'resources' => ['listChanged' => false], 'prompts' => ['listChanged' => false]],
-            ],
-            'tools/list' => ['tools' => $tools],
-            'resources/list' => ['resources' => array_values(array_filter($resources, static fn (NativeCatalogResource $resource): bool => ! ($resource instanceof NativeCatalogResourceTemplate)))],
-            'resources/templates/list' => ['resourceTemplates' => array_values(array_filter($resources, static fn (NativeCatalogResource $resource): bool => $resource instanceof NativeCatalogResourceTemplate))],
-            'prompts/list' => ['prompts' => $prompts],
+            ];
+        }
+
+        $exportedCatalog = $this->loadExportedCatalog();
+        if ($exportedCatalog !== null && class_exists(McpBatchAccessService::class)) {
+            $diagnosticRequest->attributes->set('mcp_read_cache_enabled', true);
+            $evaluation = app(McpBatchAccessService::class)->evaluateContext(
+                $diagnosticRequest,
+                $user,
+                ['rpc_method' => $action, 'module' => ''],
+                $exportedCatalog,
+            );
+            $allowedIds = $evaluation['allowed_ids'];
+
+            return match ($action) {
+                'tools/list' => ['tools' => $allowedIds],
+                'resources/list' => ['resources' => $allowedIds],
+                'resources/templates/list' => ['resourceTemplates' => $allowedIds],
+                'prompts/list' => ['prompts' => $allowedIds],
+                default => throw new \RuntimeException('Unknown native MCP diagnostic action.'),
+            };
+        }
+
+        $allowedModules = class_exists(McpBatchAccessService::class)
+            ? app(McpBatchAccessService::class)->allowedModulesForUser($diagnosticRequest, $user)
+            : $mcpController->allowedModulesForUser($user);
+        $diagnosticRequest->attributes->set('mcp_allowed_modules', $allowedModules);
+        $catalog = app(NativeCatalog::class);
+
+        return match ($action) {
+            'tools/list' => ['tools' => $catalog->toolsForRequest($diagnosticRequest)],
+            'resources/list' => ['resources' => array_values(array_filter(
+                $catalog->resourcesForRequest($diagnosticRequest),
+                static fn (NativeCatalogResource $resource): bool => ! ($resource instanceof NativeCatalogResourceTemplate),
+            ))],
+            'resources/templates/list' => ['resourceTemplates' => array_values(array_filter(
+                $catalog->resourcesForRequest($diagnosticRequest),
+                static fn (NativeCatalogResource $resource): bool => $resource instanceof NativeCatalogResourceTemplate,
+            ))],
+            'prompts/list' => ['prompts' => $catalog->promptsForRequest($diagnosticRequest)],
             default => throw new \RuntimeException('Unknown native MCP diagnostic action.'),
         };
+    }
+
+    /** @return array<string, mixed>|null */
+    private function loadExportedCatalog(): ?array
+    {
+        $path = trim((string) config('mcp_internal.catalog_path', storage_path('app/mcp/mcp-catalog.json')));
+        if ($path === '' || ! is_file($path) || ! is_readable($path)) {
+            return null;
+        }
+
+        $raw = @file_get_contents($path);
+        if (! is_string($raw) || $raw === '') {
+            return null;
+        }
+
+        $decoded = json_decode($raw, true);
+        if (! is_array($decoded)
+            || ! is_array($decoded['tools'] ?? null)
+            || ! is_array($decoded['resources'] ?? null)
+            || ! is_array($decoded['resource_templates'] ?? null)
+            || ! is_array($decoded['prompts'] ?? null)) {
+            return null;
+        }
+
+        return $decoded;
     }
 
     private function diagnosticSummary(string $action, array $result): array
