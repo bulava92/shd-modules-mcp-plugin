@@ -1049,17 +1049,6 @@ trait McpDomainExecutionAccessOperations
             && in_array(trim((string) ($arguments['method'] ?? '')), ['add_comment', 'edit_comment'], true)) {
             return 'read';
         }
-        if ($module === 'pdf-scheme-editor' && in_array($tool, [
-            'shd_pdf_scheme_editor_description_comment',
-            'shd_pdf_scheme_editor_point_discussion',
-            'shd_create_scheme_description_comment',
-            'shd_update_scheme_description_comment',
-            'shd_resolve_scheme_description_comment',
-            'shd_save_scheme_point_discussion',
-            'shd_resolve_scheme_point_discussion',
-        ], true)) {
-            return 'read';
-        }
         if ($module === 'discussions') {
             $discussionOperation = $this->mcpDiscussionOperation($tool, $arguments);
             if (in_array($discussionOperation, [

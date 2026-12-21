@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Mcp\McpEndpoints;
 use App\Models\Api\McpAccessToken;
 use App\Models\Api\McpOauthToken;
 use App\Models\Crm\CrmActivity;
@@ -734,7 +735,7 @@ trait McpResourcesPromptsActions
             'shd_service_' => 'services',
             'shd_services_' => 'services',
             'shd_proposal_' => 'proposal',
-            'shd_pdf_scheme_editor_' => 'pdf-scheme-editor',
+            'shd_pdf_scheme_editor_' => 'scheme-editor-v2',
             'shd_mail_' => 'mail',
             'shd_blog_' => 'blog',
             'shd_backups_' => 'backups',
@@ -749,7 +750,7 @@ trait McpResourcesPromptsActions
             'shd_create_logical_scheme' => 'logical-schemes',
             'shd_manage_logical_scheme' => 'logical-schemes',
             'shd_scheme_v2_' => 'scheme-editor-v2',
-            'shd_scheme_' => 'pdf-scheme-editor',
+            'shd_scheme_' => 'scheme-editor-v2',
             'shd_notification_' => 'notifications',
             'shd_notifications_' => 'notifications',
             'shd_organization_' => 'organizations',
@@ -797,9 +798,9 @@ trait McpResourcesPromptsActions
             'project' => 'projects-core',
             'logical_scheme' => 'logical-schemes',
             'scheme_v2' => 'scheme-editor-v2',
-            'scheme' => 'pdf-scheme-editor',
+            'scheme' => 'scheme-editor-v2',
             'realtime' => 'realtime',
-            'pdf_scheme_editor' => 'pdf-scheme-editor',
+            'pdf_scheme_editor' => 'scheme-editor-v2',
             'short_link' => 'short-links',
             'status_page' => 'status-page',
             'airbase' => 'airbase',
@@ -833,8 +834,7 @@ trait McpResourcesPromptsActions
     {
         return match (strtolower(trim($module))) {
             'controller_integrations' => 'controller-integrations',
-            'pdf_scheme_editor', 'schemes' => 'pdf-scheme-editor',
-            'scheme_editor_v2' => 'scheme-editor-v2',
+            'pdf-scheme-editor', 'pdf_scheme_editor', 'schemes', 'scheme_editor_v2' => 'scheme-editor-v2',
             'logical_schemes' => 'logical-schemes',
             'short_links' => 'short-links',
             'time_tracking' => 'time-tracking',
@@ -882,7 +882,7 @@ trait McpResourcesPromptsActions
                     'discussions' => 'discussions',
                     'files' => 'files',
                     'documents' => 'documents',
-                    'pdf-scheme-editor' => 'pdf-scheme-editor',
+                    'pdf-scheme-editor' => 'scheme-editor-v2',
                     'scheme-editor-v2' => 'scheme-editor-v2',
                     'finance' => 'finance',
                     'crm' => 'crm',
@@ -903,7 +903,7 @@ trait McpResourcesPromptsActions
         $realtime = $this->realtimeSubscriptionForUri($resource);
         if (is_array($realtime)) {
             $scope = [
-                'module' => trim((string) ($realtime['module'] ?? 'realtime')),
+                'module' => $this->normalizeMcpModule((string) ($realtime['module'] ?? 'realtime')),
                 'resource' => $resource,
             ];
             $projectCode = trim((string) ($realtime['project_code'] ?? ''));
@@ -1315,34 +1315,17 @@ trait McpResourcesPromptsActions
 
     private function modules(): array
     {
-        $config = json_decode((string) file_get_contents(base_path('config/mcp-modules.json')), true, 512, JSON_THROW_ON_ERROR);
-
-        return array_values(array_unique(array_filter(
-            (array) ($config['modules'] ?? []),
-            static fn ($module): bool => is_string($module) && trim($module) !== ''
-        )));
+        return McpEndpoints::modules();
     }
 
-    private function resourceUrl(string $module): string
-    {
-        return $module === ''
-            ? route('mcp.endpoint')
-            : route('mcp.module', ['module' => $module]);
-    }
-
-    /**
-     * @return list<string>
-     */
+    /** @return list<string> */
     private function resourceUrls(string $module): array
     {
-        if ($module === '') {
-            return [route('mcp.endpoint')];
+        $urls = [McpEndpoints::resourceUrl($module)];
+        if ($module !== '') {
+            $urls[] = McpEndpoints::resourceUrl($module, true);
         }
 
-        return [
-            route('mcp.module', ['module' => $module]),
-            route('mcp.module.root', ['module' => $module]),
-        ];
+        return $urls;
     }
-
 }

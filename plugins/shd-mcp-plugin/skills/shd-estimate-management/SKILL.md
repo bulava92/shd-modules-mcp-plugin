@@ -1,7 +1,7 @@
 ---
 name: shd-estimate-management
 description: Use when the user asks to inspect, compare, validate, create or update SHD estimates, proposals, terms or document contracts.
-metadata: modules=proposal,documents,pdf-scheme-editor
+metadata: modules=proposal,documents
 ---
 
 # SHD estimates and proposal documents
@@ -11,9 +11,7 @@ metadata: modules=proposal,documents,pdf-scheme-editor
 1. Resolve the project, proposal, terms document or contract before acting.
 2. Use `shd_list_proposals` and `shd_get_proposal` for proposal registers and
    details.
-3. Use `shd_list_contracts`, `shd_get_contract`,
-   `shd_get_pdf_scheme_editor_completeness` and `shd_validate_pdf_scheme_editor_document` for
-   terms and completeness checks.
+3. Use `shd_list_contracts` and `shd_get_contract` for terms and completeness checks.
 4. Inspect template capabilities before proposing a template-driven change.
 5. Report line items, versions, completeness, approvals and publication state
    only when those fields are returned by the server.

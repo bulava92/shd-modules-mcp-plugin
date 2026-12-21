@@ -37,6 +37,7 @@ trait McpHttpAccessAuthorization
         $access = $access === 'edit' ? 'edit' : 'read';
         $transportOperation = $access === 'edit' ? 'mcp.manage' : 'mcp.read';
         $module = trim($module);
+        $module = $module === 'pdf-scheme-editor' ? 'scheme-editor-v2' : $module;
         $panelModule = trim((string) request()->attributes->get('ai_panel_mcp_module', ''));
         $panelModuleRequest = $panelModule !== '' && $panelModule === $module;
         if (! $user instanceof ShdUser || ! $user->accountAccessAllowed()) {
@@ -333,8 +334,6 @@ trait McpHttpAccessAuthorization
             ['status-page', 'edit'] => 'status-page.manage',
             ['transport-and-admin', 'read'] => 'organizations.member.list',
             ['transport-and-admin', 'edit'] => 'transport-and-admin.manage',
-            ['pdf-scheme-editor', 'read'] => 'pdf-scheme-editor.read',
-            ['pdf-scheme-editor', 'edit'] => 'pdf-scheme-editor.edit',
             ['scheme-editor-v2', 'read'] => 'scheme-editor-v2.view',
             ['scheme-editor-v2', 'edit'] => 'scheme-editor-v2.edit',
             ['schemes', 'read'], ['logical-schemes', 'read'], ['panel-visualization', 'read'] => 'schemes.read',
@@ -354,7 +353,7 @@ trait McpHttpAccessAuthorization
 
     private function mcpGenericProjectSubject(string $module, array $scope): mixed
     {
-        if (! in_array($module, ['agents', 'controller-integrations', 'alice', 'stations', 'homekit', 'home-app', 'grafana', 'voice-agent', 'pdf-scheme-editor', 'scheme-editor-v2', 'logical-schemes', 'panel-visualization', 'projects-core', 'project-client-cabinet'], true)) {
+        if (! in_array($module, ['agents', 'controller-integrations', 'alice', 'stations', 'homekit', 'home-app', 'grafana', 'voice-agent', 'scheme-editor-v2', 'logical-schemes', 'panel-visualization', 'projects-core', 'project-client-cabinet'], true)) {
             return null;
         }
 

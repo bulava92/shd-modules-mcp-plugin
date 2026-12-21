@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Mcp;
 
 use App\Http\Controllers\Controller;
+use App\Mcp\McpEndpoints;
 use App\Models\Api\McpAccessToken;
 use App\Models\Api\McpOauthAuthorizationCode;
 use App\Models\Api\McpOauthClient;
@@ -114,10 +115,10 @@ class McpOauthController extends Controller
     public function protectedResourceMetadata(Request $request, ?string $module = null): JsonResponse
     {
         $module = trim((string) $module);
-        abort_unless($module === '' || in_array($module, $this->modules(), true), 404);
+        abort_unless($module === '' || in_array($module, McpEndpoints::modules(), true), 404);
 
         return response()->json([
-            'resource' => $this->resourceUrl($module, $request->routeIs('mcp.oauth.protected_resource_metadata.module_root')),
+            'resource' => McpEndpoints::resourceUrl($module, $request->routeIs('mcp.oauth.protected_resource_metadata.module_root')),
             'authorization_servers' => [$this->externalIssuer($request)],
             'scopes_supported' => ['mcp'],
             'bearer_methods_supported' => ['header'],
@@ -979,34 +980,12 @@ class McpOauthController extends Controller
 
     private function assertResource(string $resource): void
     {
-        $allowed = [$this->resourceUrl('')];
-        foreach ($this->modules() as $module) {
-            $allowed[] = $this->resourceUrl($module, false);
-            $allowed[] = $this->resourceUrl($module, true);
+        $allowed = [McpEndpoints::resourceUrl('')];
+        foreach (McpEndpoints::modules() as $module) {
+            $allowed[] = McpEndpoints::resourceUrl($module, false);
+            $allowed[] = McpEndpoints::resourceUrl($module, true);
         }
         abort_unless(in_array($resource, $allowed, true), 400);
-    }
-
-    private function modules(): array
-    {
-        $config = json_decode((string) @file_get_contents(base_path('config/mcp-modules.json')), true);
-        $modules = array_values(array_unique(array_filter(
-            (array) ($config['modules'] ?? []),
-            static fn ($module): bool => is_string($module) && trim($module) !== ''
-        )));
-
-        return $modules !== [] ? $modules : ['blog', 'proposal', 'proposals', 'quizzes', 'export', 'transcription', 'ai', 'airbase', 'system-base', 'files', 'documents', 'short-links', 'finance', 'crm', 'tasks', 'commissioning', 'scheduling', 'calendar', 'hr', 'training', 'inventory', 'procurement', 'organizations', 'notes', 'knowledge', 'discussions', 'services', 'search', 'telegram', 'agents', 'backups', 'controller-integrations', 'scheme-editor-v2', 'panel-visualization', 'logical-schemes', 'notifications', 'realtime', 'transport-and-admin', 'projects-core', 'project-client-cabinet', 'project-edit', 'repository-code', 'auth-profile', 'gitea', 'status-page', 'stickers', 'zulip', 'grafana', 'alice', 'homekit', 'stations', 'voice-agent', 'home-app', 'analytics-hub', 'estimates', 'automation', 'calls', 'time-tracking', 'installed-assets', 'service-desk', 'secrets', 'mail'];
-    }
-
-    private function resourceUrl(string $module, bool $rootFormat = false): string
-    {
-        if ($module === '') {
-            return route('mcp.endpoint');
-        }
-
-        return $rootFormat
-            ? route('mcp.module.root', ['module' => $module])
-            : route('mcp.module', ['module' => $module]);
     }
 
     private function normalizeScope(string $scope): string

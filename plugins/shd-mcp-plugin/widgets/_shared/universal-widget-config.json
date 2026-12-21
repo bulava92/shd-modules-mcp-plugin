@@ -593,22 +593,6 @@
         "Updated",
         "Stage"
       ]
-    },
-    "pdf-scheme-editor": {
-      "ru": [
-        "PDF Scheme Editor",
-        "Документы схем и их текущее состояние.",
-        "Документ",
-        "Обновлено",
-        "Ревизия или страницы"
-      ],
-      "en": [
-        "PDF Scheme Editor",
-        "Scheme documents and their current state.",
-        "Document",
-        "Updated",
-        "Revision or pages"
-      ]
     }
   },
   "defaults": {
@@ -822,11 +806,11 @@
       "sort": "desc"
     },
     "schemes": {
-      "listTool": "shd_list_pdf_scheme_editor_documents",
-      "readTool": "shd_get_pdf_scheme_editor_document",
-      "detailKey": "document",
+      "listTool": "shd_scheme_v2_list_documents",
+      "readTool": "shd_scheme_v2_get_document",
+      "detailKey": "document_id",
       "detailSourceArgs": [
-        "project"
+        "project_code"
       ],
       "paths": [
         "data"
@@ -918,8 +902,8 @@
       "sort": "desc"
     },
     "documents-completeness": {
-      "listTool": "shd_list_pdf_scheme_editor_documents",
-      "readTool": "shd_get_pdf_scheme_editor_document_completeness",
+      "listTool": "shd_scheme_v2_list_documents",
+      "readTool": "shd_scheme_v2_get_document",
       "detailKey": "document_id",
       "detailSourceArgs": [
         "project_code"
@@ -1023,11 +1007,11 @@
       "sort": "asc"
     },
     "schemes-progress": {
-      "listTool": "shd_list_pdf_scheme_editor_documents",
-      "readTool": "shd_get_pdf_scheme_editor_document",
-      "detailKey": "document",
+      "listTool": "shd_scheme_v2_list_documents",
+      "readTool": "shd_scheme_v2_get_document",
+      "detailKey": "document_id",
       "detailSourceArgs": [
-        "project"
+        "project_code"
       ],
       "paths": [
         "data"
@@ -1035,7 +1019,7 @@
       "view": "progress",
       "contextRequired": true,
       "contextKeys": [
-        "project"
+        "project_code"
       ],
       "sort": "desc"
     },
@@ -1153,19 +1137,6 @@
       "paths": [
         "data"
       ],
-      "sort": "desc"
-    },
-    "pdf-scheme-editor": {
-      "listTool": "shd_list_pdf_scheme_editor_documents",
-      "readTool": "shd_get_pdf_scheme_editor_document",
-      "detailKey": "document",
-      "detailSourceArgs": [
-        "project"
-      ],
-      "paths": [
-        "data"
-      ],
-      "contextRequired": true,
       "sort": "desc"
     }
   }

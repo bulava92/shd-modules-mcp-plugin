@@ -62,7 +62,6 @@ class McpAccessController extends Controller
         'crm' => 'Common_CRM',
         'project-edit' => 'Mcp_Module_ProjectEdit',
         'repository-code' => 'Common_Shared_77B85DB45D1D',
-        'pdf-scheme-editor' => 'Mcp_Module_PdfSchemeEditor',
         'scheme-editor-v2' => 'SystemMap_Schemes',
         'panel-visualization' => 'SystemMap_PanelVisualization',
         'project-client-cabinet' => 'SystemMap_ProjectClientCabinet',

@@ -776,7 +776,7 @@ class McpHttpController extends Controller
         if ($module === 'cal' || $module === 'calendar-agenda') {
             $module = 'calendar';
         }
-        if (! in_array($module, ['airbase', 'discussions', 'knowledge', 'notes', 'pdf-scheme-editor', 'scheme-editor-v2', 'logical-schemes', 'proposal', 'agents', 'backups', 'tasks', 'scheduling', 'calendar', 'estimates', 'time-tracking', 'automation'], true)) {
+        if (! in_array($module, ['airbase', 'discussions', 'knowledge', 'notes', 'scheme-editor-v2', 'logical-schemes', 'proposal', 'agents', 'backups', 'tasks', 'scheduling', 'calendar', 'estimates', 'time-tracking', 'automation'], true)) {
             return false;
         }
         $request->setUserResolver(static fn (): ShdUser => $user);
