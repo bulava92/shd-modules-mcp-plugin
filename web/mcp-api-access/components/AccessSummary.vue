@@ -163,7 +163,7 @@
 							<p class="mcp-api-surface__card-hint">{{ store.t('Mcp_Config_Hint') }}</p>
 						</div>
 						<button
-							v-if="store.permissions.mcp_manage && store.urls.token_create"
+							v-if="store.permissions.mcp_manage && store.permissions.create && store.urls.token_create"
 							type="button"
 							class="pb-btn"
 							@click="store.openCreateDialog()"

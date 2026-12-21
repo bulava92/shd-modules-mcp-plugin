@@ -51,11 +51,33 @@ const tabs = computed(() => [
 	},
 ]);
 
+function isRtl(element) {
+	if (element && typeof element.closest === 'function') {
+		const dirHost = element.closest('[dir]');
+		if (dirHost) {
+			const dirAttr = String(dirHost.getAttribute('dir') || '').toLowerCase();
+			if (dirAttr === 'rtl') return true;
+			if (dirAttr === 'ltr') return false;
+		}
+	}
+	if (typeof document !== 'undefined') {
+		const rootDir = String(document.documentElement?.getAttribute('dir') || document.dir || '').toLowerCase();
+		if (rootDir === 'rtl') return true;
+		if (rootDir === 'ltr') return false;
+	}
+	if (element && typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+		return window.getComputedStyle(element).direction === 'rtl';
+	}
+	return false;
+}
+
 function onTabKeydown(event, index) {
 	const count = tabs.value.length;
+	if (!count) return;
+	const rtl = isRtl(event.currentTarget);
 	let nextIndex = -1;
-	if (event.key === 'ArrowRight') nextIndex = (index + 1) % count;
-	else if (event.key === 'ArrowLeft') nextIndex = (index - 1 + count) % count;
+	if (event.key === 'ArrowRight') nextIndex = (index + (rtl ? -1 : 1) + count) % count;
+	else if (event.key === 'ArrowLeft') nextIndex = (index + (rtl ? 1 : -1) + count) % count;
 	else if (event.key === 'Home') nextIndex = 0;
 	else if (event.key === 'End') nextIndex = count - 1;
 	if (nextIndex < 0) return;

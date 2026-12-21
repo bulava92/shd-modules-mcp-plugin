@@ -41,10 +41,11 @@
 				</label>
 			</template>
 
-			<form v-else id="mcpTokenCreateForm" class="mcp-api-surface__modal-form" @submit.prevent="handleSubmit()">
+			<form v-else id="mcpTokenCreateForm" class="mcp-api-surface__modal-form" novalidate @submit.prevent="handleSubmit()">
 				<label class="mcp-api-surface__field">
 					<span>{{ store.t('Mcp_Token_Name') }}</span>
 					<input
+						ref="tokenNameInputRef"
 						v-model="tokenName"
 						name="token_name"
 						type="text"
@@ -53,10 +54,13 @@
 						required
 						:placeholder="store.t('McpSurface_TokenNamePlaceholder')"
 						:disabled="isSubmitting"
+						:aria-invalid="validationError ? 'true' : undefined"
+						:aria-describedby="validationError ? 'mcp-token-create-error' : undefined"
+						@input="validationError = ''"
 					/>
 				</label>
 
-				<p v-if="validationError" class="mcp-api-surface__field-error" role="alert">
+				<p v-if="validationError" id="mcp-token-create-error" class="mcp-api-surface__field-error" role="alert">
 					{{ validationError }}
 				</p>
 			</form>
@@ -91,7 +95,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import ShdDialog from '@shd/host-shared/components/ShdDialog.vue';
 
 const props = defineProps({
@@ -100,7 +104,14 @@ const props = defineProps({
 
 const tokenName = ref('');
 const validationError = ref('');
+const tokenNameInputRef = ref(null);
 const isSubmitting = computed(() => props.store.isPending('create-token'));
+
+function focusInvalidField() {
+	nextTick(() => {
+		tokenNameInputRef.value?.focus?.();
+	});
+}
 
 function closeDialog() {
 	if (isSubmitting.value) return;
@@ -110,9 +121,15 @@ function closeDialog() {
 }
 
 async function handleSubmit() {
+	if (!props.store.permissions.mcp_manage || !props.store.permissions.create || !props.store.urls.token_create) {
+		validationError.value = props.store.t('McpSurface_ReadOnlyTokensNotice');
+		focusInvalidField();
+		return;
+	}
 	const name = tokenName.value.trim();
 	if (!name) {
 		validationError.value = props.store.t('Required');
+		focusInvalidField();
 		return;
 	}
 	validationError.value = '';
@@ -121,6 +138,7 @@ async function handleSubmit() {
 		tokenName.value = '';
 	} catch (err) {
 		validationError.value = err?.message || props.store.t('Common_Error');
+		focusInvalidField();
 	}
 }
 

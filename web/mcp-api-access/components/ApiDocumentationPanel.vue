@@ -1,43 +1,67 @@
 <template>
 	<div class="mcp-api-surface__api-docs">
-		<PromptFilters
-			v-model="filterModel"
-			:fields="filterFields"
-			:actions="filterActions"
-			:aria-label="store.t('Common_Search')"
-			@reset="onResetFilter"
-			@action="onFilterAction"
-		/>
-
-		<ProfileCard class="api-docs-intro-card profile-card-theme">
-			<template #head>
-				<p class="api-docs-intro-lede">{{ store.t('ApiDocs_IntroLede') }}</p>
-			</template>
-			<div ref="introEl" class="api-docs-intro" v-html="store.apiDocs.introHtml" />
-		</ProfileCard>
-
-		<div class="api-docs-swagger-wrap profile-card-theme">
-			<div
-				v-if="schemaStatus === 'loading'"
-				class="mcp-api-surface__schema-state"
-				role="status"
-			>
-				{{ store.t('ApiDocsSurface_SchemaLoading') }}
+		<div
+			v-if="!store.permissions.api_read"
+			class="shd-notice shd-notice--error mcp-api-surface__alert mcp-api-surface__alert--danger"
+			role="alert"
+			data-schema-state="forbidden"
+		>
+			<div class="mcp-api-surface__alert-copy">
+				<strong>{{ store.t('Common_AccessDenied') }}</strong>
 			</div>
-			<div
-				v-else-if="schemaStatus === 'error'"
-				class="shd-notice shd-notice--error shd-notice--between mcp-api-surface__alert mcp-api-surface__alert--danger"
-				role="alert"
-			>
-				<div class="mcp-api-surface__alert-copy">
-					<strong>{{ store.t('ApiDocsSurface_SchemaError') }}</strong>
-				</div>
-				<button type="button" class="pb-btn" @click="mountSwagger()">
-					{{ store.t('Common_Retry') }}
-				</button>
-			</div>
-			<div id="swagger-ui" ref="swaggerRootEl"></div>
 		</div>
+
+		<template v-else>
+			<PromptFilters
+				v-if="hasSchemaUrl"
+				v-model="filterModel"
+				:fields="filterFields"
+				:actions="filterActions"
+				:aria-label="store.t('Common_Search')"
+				@reset="onResetFilter"
+				@action="onFilterAction"
+			/>
+
+			<ProfileCard v-if="store.apiDocs.introHtml" class="api-docs-intro-card profile-card-theme">
+				<template #head>
+					<p class="api-docs-intro-lede">{{ store.t('ApiDocs_IntroLede') }}</p>
+				</template>
+				<div ref="introEl" class="api-docs-intro" v-html="store.apiDocs.introHtml" />
+			</ProfileCard>
+
+			<div class="api-docs-swagger-wrap profile-card-theme">
+				<div
+					v-if="schemaStatus === 'disabled'"
+					class="shd-notice shd-notice--neutral mcp-api-surface__notice"
+					role="status"
+					data-schema-state="disabled"
+				>
+					{{ store.t('Common_Disabled') }}
+				</div>
+				<div
+					v-else-if="schemaStatus === 'loading'"
+					class="mcp-api-surface__schema-state"
+					role="status"
+					data-schema-state="loading"
+				>
+					{{ store.t('ApiDocsSurface_SchemaLoading') }}
+				</div>
+				<div
+					v-else-if="schemaStatus === 'error'"
+					class="shd-notice shd-notice--error shd-notice--between mcp-api-surface__alert mcp-api-surface__alert--danger"
+					role="alert"
+					data-schema-state="error"
+				>
+					<div class="mcp-api-surface__alert-copy">
+						<strong>{{ store.t('ApiDocsSurface_SchemaError') }}</strong>
+					</div>
+					<button type="button" class="pb-btn" @click="mountSwagger()">
+						{{ store.t('Common_Retry') }}
+					</button>
+				</div>
+				<div v-show="schemaStatus === 'ready'" id="swagger-ui" ref="swaggerRootEl"></div>
+			</div>
+		</template>
 	</div>
 </template>
 
@@ -53,7 +77,10 @@ const props = defineProps({
 const introEl = ref(null);
 const swaggerRootEl = ref(null);
 const filterModel = ref({ filter: '' });
-const schemaStatus = ref('loading');
+const hasSchemaUrl = computed(() => Boolean(String(props.store.apiDocs.schemaUrl || '').trim()));
+const schemaStatus = ref(
+	!props.store.permissions.api_read ? 'forbidden' : (hasSchemaUrl.value ? 'loading' : 'disabled')
+);
 
 let filterTimer = null;
 let copyObserver = null;
@@ -124,6 +151,14 @@ function applyCopyButtonIcons() {
 }
 
 function mountSwagger() {
+	if (!props.store.permissions.api_read) {
+		schemaStatus.value = 'forbidden';
+		return;
+	}
+	if (!hasSchemaUrl.value) {
+		schemaStatus.value = 'disabled';
+		return;
+	}
 	const root = swaggerRootEl.value;
 	if (!root) return;
 
