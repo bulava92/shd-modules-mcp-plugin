@@ -9,6 +9,7 @@ use App\Models\Api\McpOauthAuthorizationCode;
 use App\Models\Api\McpOauthClient;
 use App\Models\Api\McpOauthToken;
 use App\Models\Users\ShdUser;
+use App\Services\Access\AccessOauthConsentBridge;
 use App\Services\Auth\TwoFactorService;
 use App\Services\Organizations\CurrentOrganizationResolver;
 use Firebase\JWT\BeforeValidException;
@@ -142,6 +143,10 @@ class McpOauthController extends Controller
             'code_challenge' => ['required', 'string', 'regex:/^[A-Za-z0-9_-]{43,128}$/'],
             'code_challenge_method' => ['required', 'in:S256'],
         ]);
+        if (config('access_service.enabled') === true) {
+            return $this->authorizeViaAccessService($request, $data);
+        }
+
         $this->assertClient($data['client_id'], $data['redirect_uri'], $request->user());
 
         if ($request->isMethod('post')) {
@@ -207,6 +212,95 @@ class McpOauthController extends Controller
         }
 
         return redirect()->away($data['redirect_uri'].(str_contains($data['redirect_uri'], '?') ? '&' : '?').http_build_query($query));
+    }
+
+    /** @param array<string, mixed> $data */
+    private function authorizeViaAccessService(Request $request, array $data): RedirectResponse|\Illuminate\Http\Response
+    {
+        $user = $request->user();
+        abort_unless($user instanceof ShdUser, 401);
+        $this->assertClient($data['client_id'], $data['redirect_uri'], $user);
+        $this->assertResource($data['resource']);
+        $scope = $this->normalizeScope((string) ($data['scope'] ?? 'mcp'));
+        $data['scope'] = $scope;
+        $this->assertRequestedScope($data['client_id'], $scope);
+
+        $organization = app(CurrentOrganizationResolver::class)->currentOrganization($user, $request);
+        $organizationId = (int) ($organization?->getKey() ?? 0);
+        abort_unless($organization !== null && $organizationId > 0, 403);
+        abort_unless(app(\App\Services\Organizations\OrganizationModuleAccess::class)->isEnabled($organization, 'mcp'), 404);
+
+        $bridge = app(AccessOauthConsentBridge::class);
+
+        if ($request->isMethod('get')) {
+            try {
+                $consent = $bridge->startConsent($user, $organization, $data, $request);
+            } catch (\RuntimeException|\InvalidArgumentException $e) {
+                $code = (int) $e->getCode();
+                abort(in_array($code, [400, 401, 403, 404, 409, 429, 503, 504], true) ? $code : 503, $e->getMessage());
+            }
+            $consentRef = is_string($consent['consent_ref'] ?? null) ? trim($consent['consent_ref']) : '';
+            abort_if($consentRef === '', 503);
+
+            return response()->view('mcp.oauth-consent', [
+                'account' => trim((string) ($user->name ?: $user->username ?: $user->email ?: '')),
+                'accountEmail' => (string) $user->email,
+                'clientId' => $data['client_id'],
+                'clientName' => $this->clientName($data['client_id']),
+                'organizationId' => $organizationId,
+                'organizationName' => (string) ($organization->name ?? ''),
+                'requestData' => $data,
+                'scope' => $scope,
+                'consentRef' => $consentRef,
+            ])->header('Cache-Control', 'no-store');
+        }
+
+        $approval = (string) $request->input('approval', '');
+        abort_unless(in_array($approval, ['approve', 'cancel'], true), 403);
+        abort_unless((int) $request->input('organization_id', 0) === $organizationId, 403);
+        $consentRef = trim((string) $request->input('consent_ref', ''));
+        abort_if($consentRef === '', 400);
+
+        if ($approval === 'cancel') {
+            try {
+                $bridge->completeConsent($user, $organization, $consentRef, false, $request);
+            } catch (\RuntimeException $e) {
+                if ((int) $e->getCode() !== 403 || ! str_contains($e->getMessage(), '[access_denied]')) {
+                    $code = (int) $e->getCode();
+                    abort(in_array($code, [400, 401, 403, 404, 409, 429, 503, 504], true) ? $code : 503, $e->getMessage());
+                }
+            }
+            $query = ['error' => 'access_denied'];
+            if (isset($data['state']) && $data['state'] !== '') {
+                $query['state'] = $data['state'];
+            }
+            $separator = str_contains($data['redirect_uri'], '?') ? '&' : '?';
+
+            return redirect()->away($data['redirect_uri'].$separator.http_build_query($query))
+                ->header('Cache-Control', 'no-store')
+                ->header('Pragma', 'no-cache');
+        }
+
+        $this->assertConsentMfa($request, $user, $organizationId);
+
+        try {
+            $result = $bridge->completeConsent($user, $organization, $consentRef, true, $request);
+        } catch (\RuntimeException|\InvalidArgumentException $e) {
+            $code = (int) $e->getCode();
+            abort(in_array($code, [400, 401, 403, 404, 409, 429, 503, 504], true) ? $code : 503, $e->getMessage());
+        }
+
+        $query = ['code' => $result['code']];
+        $state = $result['state'] !== '' ? $result['state'] : (string) ($data['state'] ?? '');
+        if ($state !== '') {
+            $query['state'] = $state;
+        }
+        $targetRedirect = $result['redirect_uri'] !== '' ? $result['redirect_uri'] : (string) $data['redirect_uri'];
+        $separator = str_contains($targetRedirect, '?') ? '&' : '?';
+
+        return redirect()->away($targetRedirect.$separator.http_build_query($query))
+            ->header('Cache-Control', 'no-store')
+            ->header('Pragma', 'no-cache');
     }
 
     private function assertConsentMfa(Request $request, ShdUser $user, int $organizationId): void

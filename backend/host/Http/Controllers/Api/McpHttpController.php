@@ -697,6 +697,48 @@ class McpHttpController extends Controller
         return $this->authorizeNativeOperation($request, $tool, $arguments, true);
     }
 
+    /**
+     * Object/domain-specific validation for requests already authorized by shd-server-access
+     * (verified via single-use X-SHD-Access-Exec-Context). Validates facade payload shape,
+     * AirBase maintenance/canonical base_public_id, and controller MCP toggle without
+     * re-entering general ACL.
+     */
+    public function validateNativeToolObjectDomain(Request $request, string $tool, array $arguments, bool $resourceRead = false): ?\Laravel\Mcp\Response
+    {
+        $user = $request->user();
+        $scope = $request->attributes->get('mcp_oauth_scope');
+        $this->validatedOauthScope = is_string($scope) ? $scope : null;
+        $this->validatedMcpUser = $user instanceof ShdUser ? $user : null;
+        if (! $user instanceof ShdUser) {
+            return \Laravel\Mcp\Response::error('Unable to resolve MCP user.');
+        }
+
+        $payload = $this->mcpAuthorizationPayload([
+            'jsonrpc' => '2.0',
+            'id' => 'native-tool-domain-validation',
+            'method' => 'tools/call',
+            'params' => [
+                'name' => $tool,
+                'arguments' => $arguments,
+            ],
+        ]);
+        if ($payload === null) {
+            return \Laravel\Mcp\Response::error('[invalid_arguments] MCP arguments are invalid.');
+        }
+
+        $module = trim((string) $request->attributes->get('mcp_module', ''));
+        $error = $this->mcpNativeToolObjectDomainError($payload, $module);
+        if ($error === null) {
+            return null;
+        }
+
+        if ($resourceRead && in_array($error['status'] ?? null, [403, 404, 422], true)) {
+            throw \App\Mcp\Catalog\McpSelectorException::withMessages(['uri' => 'Resource not found.']);
+        }
+
+        return $this->nativeToolAuthorizationFailureResponse($error, $tool);
+    }
+
     private function authorizeNativeOperation(Request $request, string $tool, array $arguments, bool $resourceRead): ?\Laravel\Mcp\Response
     {
         $user = $request->user();
@@ -814,6 +856,37 @@ class McpHttpController extends Controller
         $request->attributes->set('mcp_allowed_modules', $this->allowedModulesForUser($user));
 
         return $this->userCanReadMcp($user, '', 'edit');
+    }
+
+    public function validateNativeResourceObjectDomain(Request $request, string $uri): ?\Laravel\Mcp\Response
+    {
+        $user = $request->user();
+        $this->validatedMcpUser = $user instanceof ShdUser ? $user : null;
+        if (! $user instanceof ShdUser) {
+            return \Laravel\Mcp\Response::error('Unable to resolve MCP user.');
+        }
+
+        $payload = [
+            'jsonrpc' => '2.0',
+            'id' => 'native-resource-domain-validation',
+            'method' => 'resources/read',
+            'params' => ['uri' => $uri],
+        ];
+        $error = $this->mcpNativeResourceObjectDomainError($payload, $uri, trim((string) $request->attributes->get('mcp_module', '')));
+        if ($error === null) {
+            return null;
+        }
+
+        $decoded = json_decode((string) ($error['body'] ?? ''), true);
+        $message = is_array($decoded) && is_array($decoded['error'] ?? null)
+            ? trim((string) ($decoded['error']['message'] ?? ''))
+            : '';
+
+        if (in_array($error['status'] ?? null, [403, 404, 422], true)) {
+            throw \App\Mcp\Catalog\McpSelectorException::withMessages(['uri' => $message !== '' ? $message : 'MCP resource access denied.']);
+        }
+
+        return \Laravel\Mcp\Response::error($message !== '' ? $message : 'MCP resource access denied.');
     }
 
     public function authorizeNativeResource(Request $request, string $uri): ?\Laravel\Mcp\Response
