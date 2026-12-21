@@ -184,6 +184,7 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 	const diagnosticResults = ref([]);
 
 	const loading = ref(false);
+	const hasLoaded = ref(false);
 	const error = ref(null);
 	const pendingKeys = reactive(new Set());
 
@@ -264,7 +265,12 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 		allowlistedDiagnostics.value = Array.isArray(payload.diagnostics)
 			? payload.diagnostics.map((action) => String(action))
 			: [];
-		permissions.diagnostics = permissions.diagnostics || allowlistedDiagnostics.value.length > 0;
+		if (payload.permissions && typeof payload.permissions === 'object' && 'diagnostics' in payload.permissions) {
+			permissions.diagnostics = Boolean(payload.permissions.diagnostics);
+		} else {
+			permissions.diagnostics = permissions.diagnostics || allowlistedDiagnostics.value.length > 0;
+		}
+		hasLoaded.value = true;
 
 		if (selectedDiagnosticTokenId.value !== null) {
 			const stillActive = tokens.value.some(
@@ -511,6 +517,15 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 
 	async function refreshAccess() {
 		if (mode.value !== 'mcp-access') return null;
+		if (!permissions.mcp_read) {
+			error.value = {
+				status: 403,
+				kind: 'forbidden',
+				code: 'forbidden',
+				message: t('Common_AccessDenied', 'Forbidden'),
+			};
+			return null;
+		}
 		if (activeRefreshController) {
 			activeRefreshController.abort();
 		}
@@ -539,7 +554,7 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 	}
 
 	function openCreateDialog() {
-		if (!permissions.mcp_manage || !urls.token_create) return;
+		if (!permissions.mcp_manage || !permissions.create || !urls.token_create) return;
 		clearCreatedTokenSecret();
 		createDialogOpen.value = true;
 	}
@@ -550,7 +565,7 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 	}
 
 	async function createToken(rawName) {
-		if (!permissions.mcp_manage || !urls.token_create) {
+		if (!permissions.mcp_manage || !permissions.create || !urls.token_create) {
 			throw createTransportError({ status: 403, kind: 'forbidden', message: t('McpSurface_ReadOnlyTokensNotice') });
 		}
 		const lockKey = 'create-token';
@@ -588,7 +603,7 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 	}
 
 	async function renameToken(tokenId, rawName) {
-		if (!permissions.mcp_manage || !urls.token_rename_template) {
+		if (!permissions.mcp_manage || !permissions.update || !urls.token_rename_template) {
 			throw createTransportError({ status: 403, kind: 'forbidden', message: t('McpSurface_ReadOnlyTokensNotice') });
 		}
 		const name = String(rawName ?? '').trim();
@@ -623,7 +638,9 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 	}
 
 	function openRevokeDialog(target) {
-		if (!permissions.mcp_manage || !target) return;
+		if (!permissions.mcp_manage || !permissions.revoke || !target) return;
+		const revokeUrl = target.kind === 'oauth' ? urls.oauth_revoke_template : urls.token_revoke_template;
+		if (!revokeUrl) return;
 		revokeTarget.value = { ...target };
 	}
 
@@ -634,7 +651,8 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 	async function confirmRevoke(explicitTarget = null) {
 		const target = explicitTarget || revokeTarget.value;
 		if (!target) return null;
-		if (!permissions.mcp_manage) {
+		const revokeUrl = target.kind === 'oauth' ? urls.oauth_revoke_template : urls.token_revoke_template;
+		if (!permissions.mcp_manage || !permissions.revoke || !revokeUrl) {
 			throw createTransportError({ status: 403, kind: 'forbidden', message: t('McpSurface_ReadOnlyTokensNotice') });
 		}
 
@@ -683,15 +701,18 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 
 	async function runDiagnostic(action) {
 		const normalizedAction = String(action || '');
+		if (!permissions.diagnostics) {
+			throw createTransportError({ status: 403, kind: 'forbidden', message: t('Common_AccessDenied', 'Forbidden') });
+		}
+		if (!urls.diagnostics || allowlistedDiagnostics.value.length === 0) {
+			throw createTransportError({ status: 503, kind: 'disabled', message: t('Common_Disabled', 'Disabled') });
+		}
 		if (!allowlistedDiagnostics.value.includes(normalizedAction)) {
 			throw createTransportError({
 				status: 422,
 				kind: 'validation_error',
 				message: t('Mcp_Diagnostics_InvalidResponse'),
 			});
-		}
-		if (!urls.diagnostics) {
-			throw createTransportError({ status: 403, kind: 'forbidden', message: t('Common_Error') });
 		}
 		const token = selectedDiagnosticToken.value;
 		if (!token) {
@@ -798,6 +819,7 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 		selectedDiagnosticTokenId,
 		diagnosticResults,
 		loading,
+		hasLoaded,
 		error,
 		pendingKeys,
 		createDialogOpen,

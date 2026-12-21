@@ -18,6 +18,7 @@
 
 		<template #head-actions>
 			<a
+				v-if="store.permissions.api_read && store.apiDocs.schemaUrl"
 				:href="store.apiDocs.schemaUrl"
 				target="_blank"
 				rel="noopener"
@@ -35,7 +36,17 @@
 		</template>
 
 		<div ref="rootEl" class="mcp-api-surface__root" :data-mcp-api-mode="store.mode.value">
-			<ApiDocumentationPanel :store="store" />
+			<div
+				v-if="!store.permissions.api_read"
+				class="shd-notice shd-notice--error mcp-api-surface__alert mcp-api-surface__alert--danger"
+				role="alert"
+				data-mcp-state="forbidden"
+			>
+				<div class="mcp-api-surface__alert-copy">
+					<strong>{{ store.t('Common_AccessDenied') }}</strong>
+				</div>
+			</div>
+			<ApiDocumentationPanel v-else :store="store" />
 		</div>
 	</ShdModuleLayout>
 
@@ -70,119 +81,144 @@
 		</template>
 
 		<div ref="rootEl" class="mcp-api-surface__root" :data-mcp-api-mode="store.mode.value">
-			<TransportNavigation :store="store" />
-
 			<div
-				v-if="store.error.value"
-				class="shd-notice shd-notice--between mcp-api-surface__alert"
-				:class="alertToneClass"
+				v-if="!store.permissions.mcp_read"
+				class="shd-notice shd-notice--error mcp-api-surface__alert mcp-api-surface__alert--danger"
 				role="alert"
-				:data-error-kind="store.error.value.kind"
+				data-mcp-state="forbidden"
 			>
 				<div class="mcp-api-surface__alert-copy">
-					<strong>{{ store.error.value.message }}</strong>
-					<span v-if="store.error.value.status" class="mcp-api-surface__alert-code">
-						HTTP {{ store.error.value.status }}
-					</span>
+					<strong>{{ store.t('Common_AccessDenied') }}</strong>
 				</div>
-				<button
-					type="button"
-					class="pb-btn"
-					:disabled="store.loading.value"
-					@click="store.refreshAccess()"
-				>
-					{{ store.t('Common_Retry') }}
-				</button>
 			</div>
 
-			<section
-				v-if="store.activeTab.value === 'connection'"
-				id="mcp-panel-connection"
-				class="mcp-api-surface__panel"
-				role="tabpanel"
-				aria-labelledby="mcp-tab-connection"
-			>
-				<AccessSummary :store="store" />
-			</section>
+			<template v-else>
+				<TransportNavigation :store="store" />
 
-			<section
-				v-else-if="store.activeTab.value === 'tokens'"
-				id="mcp-panel-tokens"
-				class="mcp-api-surface__panel"
-				role="tabpanel"
-				aria-labelledby="mcp-tab-tokens"
-			>
-				<TokenList :store="store" />
-				<TransportDiagnostics :store="store" />
-			</section>
+				<div
+					v-if="store.error.value"
+					class="shd-notice shd-notice--between mcp-api-surface__alert"
+					:class="alertToneClass"
+					role="alert"
+					:data-error-kind="store.error.value.kind"
+				>
+					<div class="mcp-api-surface__alert-copy">
+						<strong>{{ store.error.value.message }}</strong>
+						<span v-if="store.error.value.status" class="mcp-api-surface__alert-code">
+							HTTP {{ store.error.value.status }}
+						</span>
+					</div>
+					<button
+						v-if="store.error.value.kind !== 'forbidden'"
+						type="button"
+						class="pb-btn"
+						:disabled="store.loading.value"
+						@click="store.refreshAccess()"
+					>
+						{{ store.t('Common_Retry') }}
+					</button>
+				</div>
 
-			<section
-				v-else-if="store.activeTab.value === 'capabilities'"
-				id="mcp-panel-capabilities"
-				class="mcp-api-surface__panel"
-				role="tabpanel"
-				aria-labelledby="mcp-tab-capabilities"
-			>
-				<ProfileCard class="profile-card-theme">
-					<template #head>
-						<div class="mcp-api-surface__cap-toolbar">
-							<div
-								class="mcp-api-surface__cap-filters"
-								role="group"
-								:aria-label="store.t('Mcp_Capabilities')"
-							>
-								<button
-									type="button"
-									class="pb-btn"
-									:class="{ 'is-active': store.activeCapKind.value === 'tools' }"
-									:aria-pressed="store.activeCapKind.value === 'tools' ? 'true' : 'false'"
-									data-mcp-cap-kind="tools"
-									@click="store.setActiveCapKind('tools')"
-								>
-									<span>{{ store.t('Mcp_Tools') }}</span>
-									<span class="shd-badge shd-badge--neutral shd-badge--sm">{{ store.capabilities.tools_count }}</span>
-								</button>
-								<button
-									type="button"
-									class="pb-btn"
-									:class="{ 'is-active': store.activeCapKind.value === 'resources' }"
-									:aria-pressed="store.activeCapKind.value === 'resources' ? 'true' : 'false'"
-									data-mcp-cap-kind="resources"
-									@click="store.setActiveCapKind('resources')"
-								>
-									<span>{{ store.t('Mcp_Resources') }}</span>
-									<span class="shd-badge shd-badge--neutral shd-badge--sm">{{ store.capabilities.resources_count }}</span>
-								</button>
-								<button
-									type="button"
-									class="pb-btn"
-									:class="{ 'is-active': store.activeCapKind.value === 'prompts' }"
-									:aria-pressed="store.activeCapKind.value === 'prompts' ? 'true' : 'false'"
-									data-mcp-cap-kind="prompts"
-									@click="store.setActiveCapKind('prompts')"
-								>
-									<span>{{ store.t('Mcp_Prompts') }}</span>
-									<span class="shd-badge shd-badge--neutral shd-badge--sm">{{ store.capabilities.prompts_count }}</span>
-								</button>
-							</div>
-							<input
-								v-model="store.capSearch.value"
-								type="search"
-								class="pb-input mcp-api-surface__search--wide"
-								:placeholder="store.t('Mcp_Capabilities_Search')"
-								:aria-label="store.t('Mcp_Capabilities_Search')"
-								autocomplete="off"
-							/>
-						</div>
-					</template>
+				<div
+					v-if="store.loading.value && !store.hasLoaded.value"
+					class="mcp-api-surface__schema-state"
+					role="status"
+					data-mcp-state="loading"
+				>
+					{{ store.t('Common_Loading') }}
+				</div>
 
-					<ToolCatalog v-if="store.activeCapKind.value === 'tools'" :store="store" />
-					<ResourcePromptCatalog v-else :store="store" />
-				</ProfileCard>
-			</section>
+				<template v-else-if="store.hasLoaded.value">
+					<section
+						v-if="store.activeTab.value === 'connection'"
+						id="mcp-panel-connection"
+						class="mcp-api-surface__panel"
+						role="tabpanel"
+						aria-labelledby="mcp-tab-connection"
+					>
+						<AccessSummary :store="store" />
+					</section>
 
-			<TokenCreateDialog v-if="store.permissions.mcp_manage" :store="store" />
-			<TokenRevokeDialog v-if="store.permissions.mcp_manage" :store="store" />
+					<section
+						v-else-if="store.activeTab.value === 'tokens'"
+						id="mcp-panel-tokens"
+						class="mcp-api-surface__panel"
+						role="tabpanel"
+						aria-labelledby="mcp-tab-tokens"
+					>
+						<TokenList :store="store" />
+						<TransportDiagnostics :store="store" />
+					</section>
+
+					<section
+						v-else-if="store.activeTab.value === 'capabilities'"
+						id="mcp-panel-capabilities"
+						class="mcp-api-surface__panel"
+						role="tabpanel"
+						aria-labelledby="mcp-tab-capabilities"
+					>
+						<ProfileCard class="profile-card-theme">
+							<template #head>
+								<div class="mcp-api-surface__cap-toolbar">
+									<div
+										class="mcp-api-surface__cap-filters"
+										role="group"
+										:aria-label="store.t('Mcp_Capabilities')"
+									>
+										<button
+											type="button"
+											class="pb-btn"
+											:class="{ 'is-active': store.activeCapKind.value === 'tools' }"
+											:aria-pressed="store.activeCapKind.value === 'tools' ? 'true' : 'false'"
+											data-mcp-cap-kind="tools"
+											@click="store.setActiveCapKind('tools')"
+										>
+											<span>{{ store.t('Mcp_Tools') }}</span>
+											<span class="shd-badge shd-badge--neutral shd-badge--sm">{{ store.capabilities.tools_count }}</span>
+										</button>
+										<button
+											type="button"
+											class="pb-btn"
+											:class="{ 'is-active': store.activeCapKind.value === 'resources' }"
+											:aria-pressed="store.activeCapKind.value === 'resources' ? 'true' : 'false'"
+											data-mcp-cap-kind="resources"
+											@click="store.setActiveCapKind('resources')"
+										>
+											<span>{{ store.t('Mcp_Resources') }}</span>
+											<span class="shd-badge shd-badge--neutral shd-badge--sm">{{ store.capabilities.resources_count }}</span>
+										</button>
+										<button
+											type="button"
+											class="pb-btn"
+											:class="{ 'is-active': store.activeCapKind.value === 'prompts' }"
+											:aria-pressed="store.activeCapKind.value === 'prompts' ? 'true' : 'false'"
+											data-mcp-cap-kind="prompts"
+											@click="store.setActiveCapKind('prompts')"
+										>
+											<span>{{ store.t('Mcp_Prompts') }}</span>
+											<span class="shd-badge shd-badge--neutral shd-badge--sm">{{ store.capabilities.prompts_count }}</span>
+										</button>
+									</div>
+									<input
+										v-model="store.capSearch.value"
+										type="search"
+										class="pb-input mcp-api-surface__search--wide"
+										:placeholder="store.t('Mcp_Capabilities_Search')"
+										:aria-label="store.t('Mcp_Capabilities_Search')"
+										autocomplete="off"
+									/>
+								</div>
+							</template>
+
+							<ToolCatalog v-if="store.activeCapKind.value === 'tools'" :store="store" />
+							<ResourcePromptCatalog v-else :store="store" />
+						</ProfileCard>
+					</section>
+				</template>
+
+				<TokenCreateDialog v-if="store.permissions.mcp_manage && store.permissions.create && store.urls.token_create" :store="store" />
+				<TokenRevokeDialog v-if="store.permissions.mcp_manage && store.permissions.revoke" :store="store" />
+			</template>
 		</div>
 	</ShdModuleLayout>
 </template>
@@ -232,7 +268,12 @@ watch(
 );
 
 onMounted(() => {
-	if (props.store.mode.value === 'mcp-access' && !props.store.endpoint.value && !props.store.error.value) {
+	if (
+		props.store.mode.value === 'mcp-access'
+		&& props.store.permissions.mcp_read
+		&& !props.store.hasLoaded.value
+		&& !props.store.error.value
+	) {
 		void props.store.refreshAccess();
 	}
 	refreshSvgIcons();

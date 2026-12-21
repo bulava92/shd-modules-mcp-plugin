@@ -53,6 +53,10 @@ function closeDialog() {
 async function confirmRevoke() {
 	const target = props.store.revokeTarget.value;
 	if (!target || isSubmitting.value) return;
+	const revokeUrl = target.kind === 'oauth'
+		? props.store.urls.oauth_revoke_template
+		: props.store.urls.token_revoke_template;
+	if (!props.store.permissions.mcp_manage || !props.store.permissions.revoke || !revokeUrl) return;
 	try {
 		await props.store.confirmRevoke(target);
 	} catch {

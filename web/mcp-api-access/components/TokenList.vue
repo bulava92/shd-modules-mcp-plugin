@@ -9,7 +9,7 @@
 				<div class="mcp-api-surface__card-head">
 					<h2 class="mcp-api-surface__card-title">{{ store.t('Mcp_Tokens') }}</h2>
 					<button
-						v-if="store.permissions.mcp_manage && store.urls.token_create"
+						v-if="canCreateToken"
 						type="button"
 						class="pb-btn primary"
 						@click="store.openCreateDialog()"
@@ -19,7 +19,28 @@
 				</div>
 			</template>
 
-			<div v-if="store.tokens.value.length > 0" class="mcp-api-surface__token-grid">
+			<div
+				v-if="store.loading.value && !store.hasLoaded.value"
+				class="mcp-api-surface__schema-state"
+				role="status"
+			>
+				{{ store.t('Common_Loading') }}
+			</div>
+
+			<div
+				v-else-if="store.error.value && !store.hasLoaded.value"
+				class="shd-notice shd-notice--error shd-notice--between mcp-api-surface__alert mcp-api-surface__alert--danger"
+				role="alert"
+			>
+				<div class="mcp-api-surface__alert-copy">
+					<strong>{{ store.error.value.message || store.t('Common_ErrorLoading') }}</strong>
+				</div>
+				<button type="button" class="pb-btn" :disabled="store.loading.value" @click="store.refreshAccess()">
+					{{ store.t('Common_Retry') }}
+				</button>
+			</div>
+
+			<div v-else-if="store.tokens.value.length > 0" class="mcp-api-surface__token-grid">
 				<article
 					v-for="token in store.tokens.value"
 					:key="token.id"
@@ -40,7 +61,7 @@
 
 						<div class="mcp-api-surface__token-actions">
 							<button
-								v-if="store.allowlistedDiagnostics.value.length > 0 && token.status === 'active'"
+								v-if="store.permissions.diagnostics && store.allowlistedDiagnostics.value.length > 0 && token.status === 'active'"
 								type="button"
 								class="pb-btn"
 								:class="{ 'is-active': isSelectedForDiag(token.id) }"
@@ -50,7 +71,7 @@
 								{{ store.t(isSelectedForDiag(token.id) ? 'Mcp_Diagnostics_TokenSelected' : 'Mcp_Diagnostics_SelectToken') }}
 							</button>
 							<button
-								v-if="store.permissions.mcp_manage && token.status === 'active'"
+								v-if="canRenameToken && token.status === 'active'"
 								type="button"
 								class="pb-btn"
 								@click="startRename(token)"
@@ -58,7 +79,7 @@
 								{{ store.t('Common_Rename') }}
 							</button>
 							<button
-								v-if="store.permissions.mcp_manage && token.status === 'active'"
+								v-if="canRevokeToken && token.status === 'active'"
 								type="button"
 								class="pb-btn danger"
 								:disabled="store.isPending(`revoke-token:${token.id}`)"
@@ -96,7 +117,28 @@
 				</div>
 			</template>
 
-			<div v-if="store.oauthConnections.value.length > 0" class="mcp-api-surface__token-grid">
+			<div
+				v-if="store.loading.value && !store.hasLoaded.value && store.oauthConnections.value.length === 0"
+				class="mcp-api-surface__schema-state"
+				role="status"
+			>
+				{{ store.t('Common_Loading') }}
+			</div>
+
+			<div
+				v-else-if="store.error.value && !store.hasLoaded.value && store.oauthConnections.value.length === 0"
+				class="shd-notice shd-notice--error shd-notice--between mcp-api-surface__alert mcp-api-surface__alert--danger"
+				role="alert"
+			>
+				<div class="mcp-api-surface__alert-copy">
+					<strong>{{ store.error.value.message || store.t('Common_ErrorLoading') }}</strong>
+				</div>
+				<button type="button" class="pb-btn" :disabled="store.loading.value" @click="store.refreshAccess()">
+					{{ store.t('Common_Retry') }}
+				</button>
+			</div>
+
+			<div v-else-if="store.oauthConnections.value.length > 0" class="mcp-api-surface__token-grid">
 				<article
 					v-for="conn in store.oauthConnections.value"
 					:key="conn.key"
@@ -116,7 +158,7 @@
 
 						<div class="mcp-api-surface__token-actions">
 							<button
-								v-if="store.permissions.mcp_manage && conn.status === 'active'"
+								v-if="canRevokeOauth && conn.status === 'active'"
 								type="button"
 								class="pb-btn danger"
 								:disabled="store.isPending(`revoke-oauth:${conn.key}`)"
@@ -144,6 +186,7 @@
 		</ProfileCard>
 
 		<ShdDialog
+			v-if="canRenameToken"
 			role="auto"
 			:open="Boolean(editingToken)"
 			:title="store.t('Common_Rename')"
@@ -157,10 +200,11 @@
 			focus-selector="input[name='token_rename']"
 			@close="cancelRename()"
 		>
-			<form v-if="editingToken" id="mcpTokenRenameForm" class="mcp-api-surface__modal-form" @submit.prevent="submitRename()">
+			<form v-if="editingToken" id="mcpTokenRenameForm" class="mcp-api-surface__modal-form" novalidate @submit.prevent="submitRename()">
 				<label class="mcp-api-surface__field">
 					<span>{{ store.t('Mcp_Token_Name') }}</span>
 					<input
+						ref="renameInputRef"
 						v-model="editingName"
 						name="token_rename"
 						type="text"
@@ -169,9 +213,12 @@
 						required
 						:disabled="isRenaming"
 						:aria-label="store.t('Mcp_Token_Name')"
+						:aria-invalid="renameError ? 'true' : undefined"
+						:aria-describedby="renameError ? 'mcp-token-rename-error' : undefined"
+						@input="renameError = ''"
 					/>
 				</label>
-				<p v-if="renameError" class="mcp-api-surface__field-error" role="alert">
+				<p v-if="renameError" id="mcp-token-rename-error" class="mcp-api-surface__field-error" role="alert">
 					{{ renameError }}
 				</p>
 			</form>
@@ -184,7 +231,7 @@
 					type="submit"
 					form="mcpTokenRenameForm"
 					class="shd-btn shd-btn-primary"
-					:disabled="isRenaming || !editingName.trim()"
+					:disabled="isRenaming"
 				>
 					{{ store.t('Common_Save') }}
 				</button>
@@ -194,7 +241,7 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import ProfileCard from '@shd/host-shared/components/ProfileCard.vue';
 import ShdDialog from '@shd/host-shared/components/ShdDialog.vue';
 
@@ -205,16 +252,37 @@ const props = defineProps({
 const editingToken = ref(null);
 const editingName = ref('');
 const renameError = ref('');
+const renameInputRef = ref(null);
+
+const canCreateToken = computed(() =>
+	Boolean(props.store.permissions.mcp_manage && props.store.permissions.create && props.store.urls.token_create)
+);
+const canRenameToken = computed(() =>
+	Boolean(props.store.permissions.mcp_manage && props.store.permissions.update && props.store.urls.token_rename_template)
+);
+const canRevokeToken = computed(() =>
+	Boolean(props.store.permissions.mcp_manage && props.store.permissions.revoke && props.store.urls.token_revoke_template)
+);
+const canRevokeOauth = computed(() =>
+	Boolean(props.store.permissions.mcp_manage && props.store.permissions.revoke && props.store.urls.oauth_revoke_template)
+);
 
 const isRenaming = computed(() =>
 	editingToken.value ? props.store.isPending(`rename-token:${editingToken.value.id}`) : false
 );
+
+function focusRenameInput() {
+	nextTick(() => {
+		renameInputRef.value?.focus?.();
+	});
+}
 
 function isSelectedForDiag(tokenId) {
 	return Number(props.store.selectedDiagnosticTokenId.value) === Number(tokenId);
 }
 
 function startRename(token) {
+	if (!canRenameToken.value) return;
 	editingToken.value = token;
 	editingName.value = String(token.name || '');
 	renameError.value = '';
@@ -230,9 +298,15 @@ function cancelRename() {
 async function submitRename() {
 	const token = editingToken.value;
 	if (!token) return;
+	if (!canRenameToken.value) {
+		renameError.value = props.store.t('McpSurface_ReadOnlyTokensNotice');
+		focusRenameInput();
+		return;
+	}
 	const nextName = editingName.value.trim();
 	if (!nextName) {
 		renameError.value = props.store.t('Required');
+		focusRenameInput();
 		return;
 	}
 	renameError.value = '';
@@ -242,6 +316,7 @@ async function submitRename() {
 		editingName.value = '';
 	} catch (err) {
 		renameError.value = err?.message || props.store.t('Common_Error');
+		focusRenameInput();
 	}
 }
 </script>
