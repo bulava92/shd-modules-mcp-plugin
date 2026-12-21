@@ -31,7 +31,8 @@ The expected flow is:
    `shd_render_notifications_widget`, `shd_render_scheduling_widget`,
    `shd_render_inventory_widget`, `shd_render_agents_widget`,
    `shd_render_status_page_widget`, `shd_render_airbase_widget`,
-   `shd_render_notes_widget`, `shd_render_project_overview_widget`,
+   `shd_render_airbase_grid_widget`, `shd_render_notes_widget`,
+   `shd_render_project_overview_widget`,
    `shd_render_files_widget`, `shd_render_proposals_widget`,
    `shd_render_activity_widget`, `shd_render_organizations_widget`,
    `shd_render_gitea_widget`, `shd_render_schemes_widget`, `shd_render_task_kanban_widget`,
@@ -39,9 +40,10 @@ The expected flow is:
    `shd_render_crm_funnel_widget`, `shd_render_finance_dashboard_widget`,
    `shd_render_proposal_approvals_widget`, `shd_render_documents_completeness_widget`,
    `shd_render_agents_health_widget`, `shd_render_schedule_calendar_widget`,
-   `shd_render_acl_matrix_widget`, `shd_render_inventory_warnings_widget`,
-   `shd_render_gitea_board_widget`, `shd_render_schemes_progress_widget`,
-   `shd_render_notes_tree_widget` or `shd_render_airbase_preview_widget`.
+   `shd_render_calendar_agenda_widget`, `shd_render_acl_matrix_widget`,
+   `shd_render_inventory_warnings_widget`, `shd_render_gitea_board_widget`,
+   `shd_render_schemes_progress_widget`, `shd_render_notes_tree_widget` or
+   `shd_render_airbase_preview_widget`.
 3. The selected widget renders a register, can call the matching detail tool for
    one selected row, exposes controlled write actions when declared by the
    render metadata, and refreshes through either `window.openai.callTool` or
@@ -63,19 +65,22 @@ The widget resources are versioned at `ui://shd/active-projects/v1.html`,
 `ui://shd/scheduling/v1.html`, `ui://shd/inventory/v1.html`,
 `ui://shd/agents/v1.html`, `ui://shd/status-page/v1.html`,
 `ui://shd/controller-observability/v1.html`,
-`ui://shd/airbase/v1.html`, `ui://shd/notes/v1.html`,
-`ui://shd/project-overview/v1.html`, `ui://shd/files/v1.html`,
-`ui://shd/proposals/v1.html`,
+`ui://shd/airbase/v1.html`, `ui://shd/airbase-grid/v1.html`,
+`ui://shd/notes/v1.html`, `ui://shd/project-overview/v1.html`,
+`ui://shd/files/v1.html`, `ui://shd/proposals/v1.html`,
 `ui://shd/activity/v1.html`, `ui://shd/organizations/v1.html`,
-`ui://shd/gitea/v1.html`, `ui://shd/pdf-scheme-editor/v1.html`,
-`ui://shd/task-kanban/v1.html`, `ui://shd/team-workload/v1.html`,
-`ui://shd/project-timeline/v1.html`, `ui://shd/crm-funnel/v1.html`,
-`ui://shd/finance-dashboard/v1.html`, `ui://shd/proposal-approvals/v1.html`,
+`ui://shd/gitea/v1.html`, `ui://shd/task-kanban/v1.html`,
+`ui://shd/team-workload/v1.html`, `ui://shd/project-timeline/v1.html`,
+`ui://shd/crm-funnel/v1.html`, `ui://shd/finance-dashboard/v1.html`,
+`ui://shd/proposal-approvals/v1.html`,
 `ui://shd/documents-completeness/v1.html`, `ui://shd/agents-health/v1.html`,
-`ui://shd/schedule-calendar/v1.html`, `ui://shd/acl-matrix/v1.html`,
-`ui://shd/inventory-warnings/v1.html`, `ui://shd/gitea-board/v1.html`,
-`ui://shd/pdf-scheme-editor-progress/v1.html`, `ui://shd/notes-tree/v1.html` and
-`ui://shd/airbase-preview/v1.html`.
+`ui://shd/schedule-calendar/v1.html`, `ui://shd/calendar-agenda/v1.html`,
+`ui://shd/acl-matrix/v1.html`, `ui://shd/inventory-warnings/v1.html`,
+`ui://shd/gitea-board/v1.html`, `ui://shd/notes-tree/v1.html` and
+`ui://shd/airbase-preview/v1.html`. Universal module render tools (including
+`scheme-editor-v2` views `shd_render_schemes_widget` and
+`shd_render_schemes_progress_widget`) are served via
+`ui://shd/universal/v1.html`.
 
 The MCP tools remain usable without the widget. A failed OAuth connection is
 an account/endpoint configuration problem, not a missing token in this repo.

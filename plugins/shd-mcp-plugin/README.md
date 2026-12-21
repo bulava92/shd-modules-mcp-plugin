@@ -49,9 +49,6 @@ SHD scope.
 - short-link, public-alias, rotation and revocation workflows;
 - authenticated profile workflows;
 - agent/controller diagnostics, tunnels, endpoints and runtime actions;
-- PDF Scheme Editor plan geometry, including focused room tracing and wall, window
-  and door tracing around wall faces, thresholds, columns, boxes, niches and openings,
-  plus annotations, calibration and lighting-layer workflows;
 - status-page monitors, groups, history and incidents;
 - realtime sessions, event cursors and operational activity;
 - Terms documents, revisions, completeness and contract discussions;
@@ -61,7 +58,7 @@ SHD scope.
 The legacy System Base workflow is not included: the current MCP registration
 does not publish a System Base module or its tools.
 
-When the connected MCP host supports MCP Apps UI, the 44 SHD render tools have
+When the connected MCP host supports MCP Apps UI, the 46 SHD render tools have
 inline interactive widgets: active projects, module registers and specialized
 Kanban, workload, timeline, funnel, dashboard, calendar, matrix, tree and
 Project DB views. Each widget sorts or filters normalized records, shows

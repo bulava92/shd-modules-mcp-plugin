@@ -15,8 +15,7 @@ The package contains:
   project editing, repository inspection, Zulip, Grafana, admin, finance, CRM,
   analytics, estimates, scheduling, entity resolution, Wiki, discussions,
   documents, organizations/ACL, notifications, inventory, agents, status-page,
-  realtime/activity, Terms/contracts, Gitea workflows and dedicated PDF room
-  and wall/opening tracing;
+  realtime/activity, Terms/contracts and Gitea workflows;
 - `assets/` — plugin branding;
 - `widgets/` — versioned MCP Apps resources with manifest, checksum and
   provenance metadata;
@@ -69,7 +68,7 @@ The source is kept in `widgets/active-projects/source.html` and
 The same data/render contract is available for Documents, Tasks,
 Finance, CRM, Discussions, Notifications, Scheduling, Inventory, Agents,
 Status Page, AirBase, Notes, Project overview, Files, Proposals, Activity,
-Organizations and access, Gitea Issues and PDF Scheme Editor:
+Organizations and access, Gitea Issues, Calendar and Scheme Editor v2 (`scheme-editor-v2`):
 
 Controller observability uses one parameterized resource for device inventory,
 current state, server-computed statistics, source history, cross-controller
@@ -103,6 +102,7 @@ does not become a controller list merely because an agent runs on a controller.
 - `shd_render_agents_widget` → `ui://shd/agents/v1.html`;
 - `shd_render_status_page_widget` → `ui://shd/status-page/v1.html`;
 - `shd_render_airbase_widget` → `ui://shd/airbase/v1.html`;
+- `shd_render_airbase_grid_widget` → `ui://shd/airbase-grid/v1.html`;
 - `shd_render_notes_widget` → `ui://shd/notes/v1.html`;
 - `shd_render_project_overview_widget` → `ui://shd/project-overview/v1.html`;
 - `shd_render_files_widget` → `ui://shd/files/v1.html`;
@@ -110,7 +110,7 @@ does not become a controller list merely because an agent runs on a controller.
 - `shd_render_activity_widget` → `ui://shd/activity/v1.html`;
 - `shd_render_organizations_widget` → `ui://shd/organizations/v1.html`;
 - `shd_render_gitea_widget` → `ui://shd/gitea/v1.html`;
-- `shd_render_schemes_widget` → `ui://shd/pdf-scheme-editor/v1.html`;
+- `shd_render_schemes_widget` → `ui://shd/universal/v1.html` (`scheme-editor-v2`);
 - `shd_render_task_kanban_widget` → `ui://shd/task-kanban/v1.html`;
 - `shd_render_team_workload_widget` → `ui://shd/team-workload/v1.html`;
 - `shd_render_project_timeline_widget` → `ui://shd/project-timeline/v1.html`;
@@ -120,10 +120,11 @@ does not become a controller list merely because an agent runs on a controller.
 - `shd_render_documents_completeness_widget` → `ui://shd/documents-completeness/v1.html`;
 - `shd_render_agents_health_widget` → `ui://shd/agents-health/v1.html`;
 - `shd_render_schedule_calendar_widget` → `ui://shd/schedule-calendar/v1.html`;
+- `shd_render_calendar_agenda_widget` → `ui://shd/calendar-agenda/v1.html`;
 - `shd_render_acl_matrix_widget` → `ui://shd/acl-matrix/v1.html`;
 - `shd_render_inventory_warnings_widget` → `ui://shd/inventory-warnings/v1.html`;
 - `shd_render_gitea_board_widget` → `ui://shd/gitea-board/v1.html`;
-- `shd_render_schemes_progress_widget` → `ui://shd/pdf-scheme-editor-progress/v1.html`;
+- `shd_render_schemes_progress_widget` → `ui://shd/universal/v1.html` (`scheme-editor-v2`);
 - `shd_render_notes_tree_widget` → `ui://shd/notes-tree/v1.html`;
 - `shd_render_airbase_preview_widget` → `ui://shd/airbase-preview/v1.html`.
 
