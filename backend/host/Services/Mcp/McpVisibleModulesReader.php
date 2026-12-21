@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Mcp;
 
-use App\Http\Controllers\Api\McpHttpController;
+use App\Mcp\GoMcpInternalClient;
 use App\Models\Users\ShdUser;
 use App\Services\Access\AccessDecisionService;
 use App\Services\Organizations\CurrentOrganizationResolver;
@@ -100,18 +100,9 @@ final class McpVisibleModulesReader
 
         $existingOrganizationId = (int) $request->attributes->get('mcp_token_organization_id', 0);
         abort_if($existingOrganizationId > 0 && $existingOrganizationId !== $organizationId, 403);
-        $hadOrganization = $request->attributes->has('mcp_token_organization_id');
-        $previousOrganization = $request->attributes->get('mcp_token_organization_id');
-        $request->attributes->set('mcp_token_organization_id', $organizationId);
-        try {
-            $modules = $this->visibleModules(app(McpHttpController::class)->allowedModulesForUser($actor));
-        } finally {
-            if ($hadOrganization) {
-                $request->attributes->set('mcp_token_organization_id', $previousOrganization);
-            } else {
-                $request->attributes->remove('mcp_token_organization_id');
-            }
-        }
+        $modules = $this->visibleModules(app(GoMcpInternalClient::class)->allowedModules($actor, $request, [
+            'organization_id' => $organizationId,
+        ]));
 
         // Both proposal endpoints use the same Proposal transport and organization module.
         $uniqueModules = array_unique(array_map(static fn (string $module): string => $module === 'proposal' ? 'proposals' : $module, $modules));

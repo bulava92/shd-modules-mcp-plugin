@@ -2,12 +2,8 @@
 
 namespace App\Http\Controllers\Mcp;
 
-use App\Http\Controllers\Api\McpHttpController;
 use App\Http\Controllers\Controller;
-use App\Mcp\Catalog\NativeCatalog;
-use App\Mcp\Catalog\NativeCatalogPrompt;
-use App\Mcp\Catalog\NativeCatalogResource;
-use App\Mcp\Catalog\NativeCatalogResourceTemplate;
+use App\Mcp\GoMcpInternalClient;
 use App\Models\Api\McpAccessToken;
 use App\Models\Api\McpOauthToken;
 use App\Models\Organizations\Organization;
@@ -16,7 +12,6 @@ use App\Services\Access\AccessDecisionService;
 use App\Services\Access\AccessTokenLifecycleAdapter;
 use App\Services\Audit\SystemActivityLogService;
 use App\Services\Mcp\McpApiAccessBootstrapService;
-use App\Services\Mcp\McpBatchAccessService;
 use App\Services\Media\McpLogoDownloadService;
 use App\Services\Organizations\CurrentOrganizationResolver;
 use App\Services\Organizations\OrganizationModuleAccess;
@@ -27,7 +22,6 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Validation\ValidationException;
 use Laravel\Mcp\Enums\ProtocolVersion;
-use Laravel\Mcp\Server\Contracts\HasUriTemplate;
 use RuntimeException;
 use Throwable;
 
@@ -102,19 +96,17 @@ class McpAccessController extends Controller
         'mail' => 'Mail_Title',
     ];
 
-    public function show(Request $request, McpHttpController $mcpController): JsonResponse|View
+    public function show(Request $request, GoMcpInternalClient $goMcp): JsonResponse|View
     {
         $user = $this->userWithAccess($request, 'mcp.read');
         $wantsHtml = $this->wantsHtmlSurface($request);
         $canRunDiagnostics = $this->canAccess($user, 'auth-profile.transport.diagnostics', $request);
         $canManageTokens = $this->canAccess($user, 'mcp.manage', $request);
-        $allowedModules = $mcpController->allowedModulesForUser($user);
-        $catalogRequest = Request::createFrom($request);
-        $catalogRequest->setUserResolver(static fn (): ShdUser => $user);
-        $catalogRequest->attributes->set('mcp_module', '');
-        $catalogRequest->attributes->set('mcp_allowed_modules', $allowedModules);
+        $organization = $this->requireOrganization($user, $request);
+        $organizationId = (int) $organization->getKey();
+        $allowedModules = $goMcp->allowedModules($user, $request, ['organization_id' => $organizationId]);
         try {
-            $capabilities = $this->capabilities($catalogRequest, $allowedModules);
+            $capabilities = $this->capabilities($user, $request, $organizationId, $allowedModules, $goMcp);
         } catch (Throwable $exception) {
             report($exception);
 
@@ -161,7 +153,7 @@ class McpAccessController extends Controller
             'module_endpoints' => collect($capabilities['modules'])->mapWithKeys(fn (string $module) => [$module => $mcpPublicBase.'/'.$module.'/mcp'])->all(),
             'module_labels' => $this->moduleLabels($capabilities),
             'server' => ['name' => 'shd-mcp', 'version' => '2.0.1', 'protocol' => ProtocolVersion::LATEST->value, 'compatible_protocols' => ProtocolVersion::serverSupported()],
-            'transport' => ['type' => 'Laravel MCP Streamable HTTP', 'sessions' => false, 'sse' => false, 'protocol_header' => 'MCP-Protocol-Version'],
+            'transport' => ['type' => 'SHD MCP Streamable HTTP', 'sessions' => false, 'sse' => false, 'protocol_header' => 'MCP-Protocol-Version'],
             'auth_methods' => ['OAuth 2.0 Authorization Code with PKCE', 'Authorization: Bearer'],
             'oauth' => [
                 'authorization_server_metadata' => $mcpPublicBase.'/.well-known/oauth-authorization-server',
@@ -325,7 +317,7 @@ class McpAccessController extends Controller
         return response()->json(['success' => true, 'message' => tr('Mcp_Token_Updated'), 'item' => $item]);
     }
 
-    public function diagnostics(Request $request, McpHttpController $mcpController): JsonResponse
+    public function diagnostics(Request $request, GoMcpInternalClient $goMcp): JsonResponse
     {
         $user = $this->userWithAccess($request, 'mcp.read');
         abort_unless($this->canAccess($user, 'auth-profile.transport.diagnostics', $request), 403);
@@ -338,20 +330,11 @@ class McpAccessController extends Controller
             && $currentOrganizationId > 0
             && (int) $token->organization_id === $currentOrganizationId, 403);
         $started = hrtime(true);
-        $originalRequest = app('request');
-        $diagnosticRequest = Request::createFrom($request);
-        $diagnosticRequest->headers->remove('Authorization');
-        $diagnosticRequest->headers->remove('X-Mcp-Token');
-        $diagnosticRequest->setUserResolver(static fn (): ShdUser => $user);
-        abort_unless($mcpController->bindTokenOrganization($diagnosticRequest, $user, (int) $token->organization_id), 403);
-        $diagnosticRequest->attributes->set('mcp_token_prefix', (string) $token->token_prefix);
-        $diagnosticRequest->attributes->set('mcp_token_authenticated', true);
-        $diagnosticRequest->attributes->set('mcp_transport_authenticated', true);
-        $diagnosticRequest->attributes->set('mcp_module', '');
-        app()->instance('request', $diagnosticRequest);
 
         try {
-            $result = $this->diagnosticResult($data['action'], $diagnosticRequest, $user, $mcpController);
+            $result = $goMcp->catalogDiagnostics($user, $data['action'], $request, [
+                'organization_id' => (int) $token->organization_id,
+            ]);
             $duration = (int) round((hrtime(true) - $started) / 1000000);
 
             return response()->json([
@@ -379,9 +362,7 @@ class McpAccessController extends Controller
                 'error' => tr('Mcp_Diagnostics_InvalidResponse'),
             ], 500);
         } finally {
-            $diagnosticRequest->attributes->remove('mcp_read_cache_enabled');
             OrganizationModuleAccess::forgetCache();
-            app()->instance('request', $originalRequest);
         }
     }
 
@@ -480,16 +461,21 @@ class McpAccessController extends Controller
     }
 
     /** @param list<string> $allowedModules */
-    private function capabilities(Request $request, array $allowedModules): array
-    {
-        $catalog = app(NativeCatalog::class);
+    private function capabilities(
+        ShdUser $user,
+        Request $request,
+        int $organizationId,
+        array $allowedModules,
+        GoMcpInternalClient $goMcp,
+    ): array {
         $modules = app(\App\Services\Mcp\McpVisibleModulesReader::class)->visibleModules($allowedModules);
         if (in_array('proposal', $modules, true)) {
             $modules = array_values(array_filter($modules, static fn (string $module): bool => $module !== 'proposals'));
         }
         $groups = array_fill_keys([...$modules, 'shared'], []);
         $moduleCapabilities = array_fill_keys([...$modules, 'shared'], []);
-        $tools = $catalog->toolsForAccessibleModules($request);
+        $opts = ['organization_id' => $organizationId];
+        $tools = $goMcp->toolsList($user, $request, $opts);
 
         foreach ($tools as $tool) {
             $module = $tool->canonicalModule() ?: 'shared';
@@ -513,13 +499,21 @@ class McpAccessController extends Controller
             }
         }
 
-        $resources = array_map(
-            static fn (NativeCatalogResource $resource): string => $resource instanceof HasUriTemplate
-                ? (string) $resource->uriTemplate()
-                : $resource->uri(),
-            $catalog->resourcesForRequest($request),
-        );
-        $prompts = array_map(static fn (NativeCatalogPrompt $prompt): string => $prompt->name(), $catalog->promptsForRequest($request));
+        $resources = array_values(array_filter(array_merge(
+            array_map(
+                static fn (array $r): string => (string) ($r['uri'] ?? ''),
+                $goMcp->resourcesList($user, $request, $opts),
+            ),
+            array_map(
+                static fn (array $rt): string => (string) ($rt['uri_template'] ?? ($rt['uriTemplate'] ?? '')),
+                $goMcp->resourceTemplatesList($user, $request, $opts),
+            ),
+        ), static fn (string $uri): bool => $uri !== ''));
+
+        $prompts = array_values(array_filter(array_map(
+            static fn (array $p): string => (string) ($p['name'] ?? ''),
+            $goMcp->promptsList($user, $request, $opts),
+        ), static fn (string $name): bool => $name !== ''));
 
         return [
             'modules' => $modules,
@@ -531,89 +525,6 @@ class McpAccessController extends Controller
             'prompts_count' => count($prompts),
             'prompts' => $prompts,
         ];
-    }
-
-    private function diagnosticResult(
-        string $action,
-        Request $diagnosticRequest,
-        ShdUser $user,
-        McpHttpController $mcpController,
-    ): array {
-        if ($action === 'ping') {
-            return [];
-        }
-
-        if ($action === 'server/discover') {
-            return [
-                'supportedVersions' => ProtocolVersion::serverSupported(),
-                'capabilities' => ['tools' => ['listChanged' => false], 'resources' => ['listChanged' => false], 'prompts' => ['listChanged' => false]],
-            ];
-        }
-
-        $exportedCatalog = $this->loadExportedCatalog();
-        if ($exportedCatalog !== null && class_exists(McpBatchAccessService::class)) {
-            $diagnosticRequest->attributes->set('mcp_read_cache_enabled', true);
-            $evaluation = app(McpBatchAccessService::class)->evaluateContext(
-                $diagnosticRequest,
-                $user,
-                ['rpc_method' => $action, 'module' => ''],
-                $exportedCatalog,
-            );
-            $allowedIds = $evaluation['allowed_ids'];
-
-            return match ($action) {
-                'tools/list' => ['tools' => $allowedIds],
-                'resources/list' => ['resources' => $allowedIds],
-                'resources/templates/list' => ['resourceTemplates' => $allowedIds],
-                'prompts/list' => ['prompts' => $allowedIds],
-                default => throw new \RuntimeException('Unknown native MCP diagnostic action.'),
-            };
-        }
-
-        $allowedModules = class_exists(McpBatchAccessService::class)
-            ? app(McpBatchAccessService::class)->allowedModulesForUser($diagnosticRequest, $user)
-            : $mcpController->allowedModulesForUser($user);
-        $diagnosticRequest->attributes->set('mcp_allowed_modules', $allowedModules);
-        $catalog = app(NativeCatalog::class);
-
-        return match ($action) {
-            'tools/list' => ['tools' => $catalog->toolsForRequest($diagnosticRequest)],
-            'resources/list' => ['resources' => array_values(array_filter(
-                $catalog->resourcesForRequest($diagnosticRequest),
-                static fn (NativeCatalogResource $resource): bool => ! ($resource instanceof NativeCatalogResourceTemplate),
-            ))],
-            'resources/templates/list' => ['resourceTemplates' => array_values(array_filter(
-                $catalog->resourcesForRequest($diagnosticRequest),
-                static fn (NativeCatalogResource $resource): bool => $resource instanceof NativeCatalogResourceTemplate,
-            ))],
-            'prompts/list' => ['prompts' => $catalog->promptsForRequest($diagnosticRequest)],
-            default => throw new \RuntimeException('Unknown native MCP diagnostic action.'),
-        };
-    }
-
-    /** @return array<string, mixed>|null */
-    private function loadExportedCatalog(): ?array
-    {
-        $path = trim((string) config('mcp_internal.catalog_path', storage_path('app/mcp/mcp-catalog.json')));
-        if ($path === '' || ! is_file($path) || ! is_readable($path)) {
-            return null;
-        }
-
-        $raw = @file_get_contents($path);
-        if (! is_string($raw) || $raw === '') {
-            return null;
-        }
-
-        $decoded = json_decode($raw, true);
-        if (! is_array($decoded)
-            || ! is_array($decoded['tools'] ?? null)
-            || ! is_array($decoded['resources'] ?? null)
-            || ! is_array($decoded['resource_templates'] ?? null)
-            || ! is_array($decoded['prompts'] ?? null)) {
-            return null;
-        }
-
-        return $decoded;
     }
 
     private function diagnosticSummary(string $action, array $result): array
