@@ -30,9 +30,7 @@ const extractConfigOnly = process.argv.includes('--extract-config');
 const migrateTemplate = process.argv.includes('--migrate-template');
 const excludedWidgets = new Set(['active-projects', 'controller-observability']);
 const themedSpecializedWidgets = new Set(['active-projects', 'controller-observability']);
-const runtimeModuleByArtifact = new Map([
-	['pdf-scheme-editor-progress', 'schemes-progress'],
-]);
+const runtimeModuleByArtifact = new Map();
 
 function fail(message) {
 	throw new Error(`[widget-artifacts] ${message}`);
