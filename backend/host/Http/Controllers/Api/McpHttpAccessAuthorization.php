@@ -127,7 +127,7 @@ trait McpHttpAccessAuthorization
 
             return $this->mcpCanonicalOperationAllowed(
                 $user,
-                $access === 'edit' ? 'mcp.manage' : 'mcp.read',
+                $access === 'edit' ? 'zulip.write' : 'zulip.read',
                 $subject,
                 $scopeProbe,
             );
@@ -336,8 +336,12 @@ trait McpHttpAccessAuthorization
             ['transport-and-admin', 'edit'] => 'transport-and-admin.manage',
             ['scheme-editor-v2', 'read'] => 'scheme-editor-v2.view',
             ['scheme-editor-v2', 'edit'] => 'scheme-editor-v2.edit',
-            ['schemes', 'read'], ['logical-schemes', 'read'], ['panel-visualization', 'read'] => 'schemes.read',
-            ['schemes', 'edit'], ['logical-schemes', 'edit'], ['panel-visualization', 'edit'] => 'schemes.edit',
+            ['schemes', 'read'] => 'schemes.read',
+            ['schemes', 'edit'] => 'schemes.edit',
+            ['logical-schemes', 'read'] => 'logical-schemes.read',
+            ['logical-schemes', 'edit'] => 'logical-schemes.write',
+            ['panel-visualization', 'read'] => 'panel-visualization.read',
+            ['panel-visualization', 'edit'] => 'panel-visualization.edit',
             ['search', 'read'] => 'search.read',
             ['stickers', 'read'], ['stickers', 'edit'] => 'stickers.read',
             ['telegram', 'read'], ['telegram', 'edit'] => 'telegram.settings',
