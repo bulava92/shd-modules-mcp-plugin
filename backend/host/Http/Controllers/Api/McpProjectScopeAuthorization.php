@@ -3,10 +3,22 @@
 namespace App\Http\Controllers\Api;
 
 use App\Models\Agents\ProjectControllerModel;
+use App\Models\Notes\NoteAttachment;
+use App\Models\Notes\NoteCollection;
+use App\Models\Notes\NoteDatabase;
+use App\Models\Notes\NotePage;
+use App\Models\Notes\NotePageMember;
+use App\Models\Notes\NotePageRevision;
+use App\Models\Notes\NotePublicLink;
+use App\Models\Notes\NoteSpace;
+use App\Models\Notes\NoteTemplate;
 use App\Models\Projects\ProjectRepo;
+use App\Models\Tasks\TaskProject;
 use App\Models\Users\ShdUser;
 use App\Services\Access\AccessDecisionService;
 use App\Services\ControllerModules\ControllerSourceAccessService;
+use App\Services\Organizations\CurrentOrganizationResolver;
+use App\Services\Tasks\TasksAccessService;
 use Illuminate\Support\Facades\Log;
 
 trait McpProjectScopeAuthorization
@@ -371,38 +383,452 @@ trait McpProjectScopeAuthorization
 
         $controllerId = trim((string) ($scope['controller'] ?? ''));
         if ($controllerId !== '' && $project instanceof ProjectRepo) {
-            $controller = ProjectControllerModel::query()
-                ->where('project_code', (string) $project->project_code)
-                ->where('controller_id', $controllerId)
-                ->first();
-            if (! $controller instanceof ProjectControllerModel) {
+            return $this->mcpControllerToggleErrorForProject($payload, $scopeTool, $controllerId, $project);
+        }
+
+        return null;
+    }
+
+    /**
+     * Full object/domain/ownership validation for Access-verified tool calls without re-entering general ACL.
+     * Enforces AirBase maintenance/canonical base, Tasks personal project ownership & visibility,
+     * Notes personal space/page ownership & org isolation, Files domain invariants, user-bound external
+     * connections, project/entity scope consistency, personal agent targets, and controller MCP toggles.
+     *
+     * @return array{status:int,body:string}|null
+     */
+    private function mcpNativeToolObjectDomainError(array $payload, string $module): ?array
+    {
+        if ($this->payloadMethod($payload) !== 'tools/call') {
+            return null;
+        }
+        $user = $this->validatedMcpUser;
+        if (! $user instanceof ShdUser) {
+            return $this->jsonRpcError($payload, -32001, 'Unable to resolve MCP user.', 401);
+        }
+
+        $tool = trim((string) ($payload['params']['name'] ?? ''));
+        $arguments = is_array($payload['params']['arguments'] ?? null) ? $payload['params']['arguments'] : [];
+
+        if ($error = $this->mcpAirBaseDomainError($payload)) {
+            return $error;
+        }
+        if ($error = $this->mcpTasksObjectDomainError($payload, $user, $tool, $arguments, $module)) {
+            return $error;
+        }
+        if ($error = $this->mcpNotesObjectDomainError($payload, $user, $tool, $arguments, $module)) {
+            return $error;
+        }
+        if ($error = $this->mcpFilesObjectDomainError($payload, $tool, $arguments)) {
+            return $error;
+        }
+        if (($module === 'zulip' || str_starts_with($tool, 'shd_zulip_'))
+            && ! app(\App\Services\Mcp\ZulipMcpService::class)->isConnected($user)) {
+            return $this->jsonRpcError($payload, -32003, (string) tr('Profile_ZulipMcp_ConnectionRequired'), 403);
+        }
+        if (($module === 'gitea' || str_starts_with($tool, 'shd_gitea_'))
+            && ! request()->headers->has('X-Gitea-Token')
+            && ! app(\App\Services\Mcp\GiteaMcpUserConnectionService::class)->isConnected($user)) {
+            return $this->jsonRpcError($payload, -32003, (string) tr('Common_Shared_711A28D6F52A'), 403);
+        }
+
+        if ($tool === 'shd_list_short_links' && array_key_exists('project_code', $arguments)) {
+            return null;
+        }
+        if ($tool === 'shd_get_knowledge_context') {
+            return null;
+        }
+        $scope = $this->mcpToolProjectScope($tool, $arguments);
+        if ($scope === null) {
+            return null;
+        }
+
+        return $this->mcpScopeObjectDomainError($payload, $user, $scope, $module, $tool, $arguments);
+    }
+
+    /**
+     * Object/domain/ownership validation for Access-verified resource reads (URI level).
+     *
+     * @return array{status:int,body:string}|null
+     */
+    private function mcpNativeResourceObjectDomainError(array $payload, string $uri, string $module): ?array
+    {
+        $user = $this->validatedMcpUser;
+        if (! $user instanceof ShdUser) {
+            return $this->jsonRpcError($payload, -32001, 'Unable to resolve MCP user.', 401);
+        }
+
+        $scope = $this->mcpResourceProjectScope($uri);
+        if ($scope === null) {
+            return null;
+        }
+        if (($scope['module'] ?? '') === self::UNKNOWN_PROJECT_MODULE) {
+            return $this->jsonRpcError($payload, -32003, 'MCP resource access denied.', 403);
+        }
+
+        // Notes resource space/page ownership & org isolation.
+        $noteSpaceId = (int) ($scope['note_space_id'] ?? 0);
+        if ($noteSpaceId < 1 && preg_match('~\Ashd://notes/spaces/(\d+)(?:/|\z)~i', $uri, $m) === 1) {
+            $noteSpaceId = (int) $m[1];
+        }
+        if ($noteSpaceId > 0) {
+            $space = NoteSpace::query()->find($noteSpaceId);
+            $notePageId = (int) ($scope['note_page_id'] ?? 0);
+            $page = $notePageId > 0 ? NotePage::query()->find($notePageId) : null;
+            if (! $space instanceof NoteSpace || ($notePageId > 0 && (! $page instanceof NotePage || (int) $page->space_id !== (int) $space->id))) {
+                return $this->jsonRpcError($payload, -32003, 'MCP resource access denied.', 403);
+            }
+            if ($error = $this->mcpValidateNoteSpaceOwnership($payload, $user, $space, $page, 'notes.read')) {
+                return $error;
+            }
+        }
+
+        // Tasks realtime/resource project ownership & visibility.
+        if (($scope['project_reference_module'] ?? '') === 'tasks' && ! empty($scope['project_id'])) {
+            $taskProjectId = trim((string) $scope['project_id']);
+            if (! ctype_digit($taskProjectId) || (int) $taskProjectId < 1) {
+                return $this->jsonRpcError($payload, -32003, 'MCP resource access denied.', 403);
+            }
+            $taskProject = TaskProject::query()->find((int) $taskProjectId);
+            if (! $taskProject instanceof TaskProject) {
+                return $this->jsonRpcError($payload, -32003, 'MCP resource access denied.', 403);
+            }
+            if ($error = $this->mcpValidateTaskProjectOwnership($payload, $user, $taskProject)) {
+                return $error;
+            }
+        }
+
+        // AirBase resource maintenance gate.
+        $airBaseIdentifier = trim((string) ($scope['base_code'] ?? ''));
+        if ($airBaseIdentifier === '' && ($scope['module'] ?? '') === 'airbase') {
+            $airBaseIdentifier = trim((string) ($scope['project'] ?? ''));
+        }
+        if ($airBaseIdentifier !== '') {
+            $context = app(\App\Services\AirBase\Infrastructure\AirBaseContextResolver::class)
+                ->resolve(request(), $airBaseIdentifier);
+            if (app(\App\Services\AirBase\Runtime\AirBaseProductionMaintenanceService::class)
+                ->unavailableInProduction($context)) {
+                return $this->jsonRpcError(
+                    $payload,
+                    -32003,
+                    \App\Support\LegacyI18n::t('AirBase_ProductionMaintenanceUnavailable'),
+                    503,
+                );
+            }
+        }
+
+        return $this->mcpScopeObjectDomainError($payload, $user, $scope, $module, '', []);
+    }
+
+    /** @return array{status:int,body:string}|null */
+    private function mcpTasksObjectDomainError(array $payload, ShdUser $user, string $tool, array $arguments, string $module): ?array
+    {
+        if ($tool === 'shd_task_action' && in_array(($arguments['action'] ?? null), ['timer-start', 'time-entry-create'], true)) {
+            return $this->jsonRpcError($payload, -32602, 'Use the Time Tracking tools with an intent ID.', 422);
+        }
+        $isTasksTool = trim($module) === 'tasks' || $this->mcpToolModule($tool, $arguments) === 'tasks';
+        if (! $isTasksTool) {
+            return null;
+        }
+        $taskProject = $this->mcpTaskProjectFromArguments($arguments);
+        if ($taskProject === false) {
+            return $this->jsonRpcError($payload, -32003, 'MCP module access denied.', 403);
+        }
+        if ($taskProject instanceof TaskProject) {
+            return $this->mcpValidateTaskProjectOwnership($payload, $user, $taskProject);
+        }
+
+        return null;
+    }
+
+    /** @return array{status:int,body:string}|null */
+    private function mcpValidateTaskProjectOwnership(array $payload, ShdUser $user, TaskProject $taskProject): ?array
+    {
+        $organizationId = (int) (app(CurrentOrganizationResolver::class)->currentOrganizationId($user, request()) ?? 0);
+        if ($organizationId < 1 || (int) ($taskProject->organization_id ?? 0) !== $organizationId) {
+            return $this->jsonRpcError($payload, -32003, 'MCP module access denied.', 403);
+        }
+        $tasksAccess = app(TasksAccessService::class);
+        if ($taskProject->isPersonal()) {
+            return $tasksAccess->isPersonalProjectOwner($user, $taskProject)
+                ? null
+                : $this->jsonRpcError($payload, -32003, 'MCP module access denied.', 403);
+        }
+        if (! $tasksAccess->canViewProjectForUser($taskProject, $user)) {
+            return $this->jsonRpcError($payload, -32003, 'MCP module access denied.', 403);
+        }
+
+        return null;
+    }
+
+    /** @return array{status:int,body:string}|null */
+    private function mcpNotesObjectDomainError(array $payload, ShdUser $user, string $tool, array $arguments, string $module): ?array
+    {
+        $operation = $this->mcpNotesOperation($tool, $arguments);
+        $isNotesTool = $operation !== null || trim($module) === 'notes' || $this->mcpToolModule($tool, $arguments) === 'notes';
+        $hasNoteSpaceArg = (int) ($arguments['note_space_id'] ?? 0) > 0;
+        if (! $isNotesTool && ! $hasNoteSpaceArg) {
+            return null;
+        }
+
+        $idKeys = ['space_id', 'note_space_id', 'space', 'page_id', 'source_page_id', 'page', 'collection_id', 'collection', 'database_id', 'database', 'revision_id', 'revision', 'template_id', 'template', 'attachment_id', 'attachment', 'link_id', 'link'];
+        $hasExplicitObjectId = false;
+        foreach ($idKeys as $key) {
+            if ((int) ($arguments[$key] ?? 0) > 0) {
+                $hasExplicitObjectId = true;
+                break;
+            }
+        }
+
+        $scope = $this->mcpToolProjectScope($tool, $arguments);
+        $subject = $this->mcpNotesSubject($tool, $arguments, is_array($scope) ? $scope : []);
+        if ($hasExplicitObjectId && $subject === null) {
+            return $this->jsonRpcError($payload, -32003, 'MCP Notes operation access denied.', 403);
+        }
+        if (in_array($tool, ['shd_get_note_audio_transcription', 'shd_retry_note_audio_transcription', 'shd_delete_note_audio_transcription'], true) && ! $subject instanceof NoteSpace) {
+            return $this->jsonRpcError($payload, -32003, 'MCP Notes operation access denied.', 403);
+        }
+
+        $page = null;
+        $space = null;
+        if ($subject instanceof NoteSpace) {
+            $space = $subject;
+        } elseif ($subject instanceof NotePage) {
+            $page = $subject;
+            $space = $subject->space;
+        } elseif ($subject instanceof NotePageRevision || $subject instanceof NoteAttachment) {
+            $page = $subject->page;
+            $space = $page?->space;
+        } elseif ($subject instanceof NoteCollection || $subject instanceof NoteDatabase || $subject instanceof NoteTemplate || $subject instanceof NotePublicLink) {
+            $space = $subject->space;
+        }
+
+        if ($space instanceof NoteSpace) {
+            return $this->mcpValidateNoteSpaceOwnership($payload, $user, $space, $page, $operation ?? 'notes.read');
+        }
+
+        return null;
+    }
+
+    /** @return array{status:int,body:string}|null */
+    private function mcpValidateNoteSpaceOwnership(array $payload, ShdUser $user, NoteSpace $space, ?NotePage $page, string $operation): ?array
+    {
+        $organizations = app(CurrentOrganizationResolver::class);
+        $organizationId = (int) ($organizations->currentOrganizationId($user, request()) ?? 0);
+        if ($organizationId < 1 || (int) $space->organization_id !== $organizationId) {
+            return $this->jsonRpcError($payload, -32003, 'MCP Notes operation access denied.', 403);
+        }
+        if ((string) $space->scope === 'project' && trim((string) ($space->project_code ?? '')) !== ''
+            && ! $organizations->userCanAccessProject($user, (string) $space->project_code)) {
+            return $this->jsonRpcError($payload, -32003, 'MCP Notes operation access denied.', 403);
+        }
+        if ((string) $space->scope === 'personal') {
+            $isOwner = (int) ($space->owner_user_id ?? 0) === (int) $user->getKey();
+            if ($isOwner) {
+                return null;
+            }
+            if ($page instanceof NotePage && $page->exists && (int) $page->space_id === (int) $space->id) {
+                $role = (string) NotePageMember::query()
+                    ->where('page_id', $page->id)
+                    ->where('user_id', $user->getKey())
+                    ->value('role');
+                $allowed = match ($operation) {
+                    'notes.edit', 'notes.delete' => $role === 'editor',
+                    'notes.read' => in_array($role, NotePageMember::ROLES, true),
+                    default => false,
+                };
+                if ($allowed) {
+                    return null;
+                }
+            }
+
+            return $this->jsonRpcError($payload, -32003, 'MCP Notes operation access denied.', 403);
+        }
+
+        return null;
+    }
+
+    /** @return array{status:int,body:string}|null */
+    private function mcpFilesObjectDomainError(array $payload, string $tool, array $arguments): ?array
+    {
+        if ($tool === 'shd_delete_personal_files' && ($arguments['confirm'] ?? false) !== true) {
+            return $this->jsonRpcError($payload, -32602, 'Confirmation is required.', 422);
+        }
+        if (in_array($tool, [
+            'shd_list_entity_media_references', 'shd_attach_entity_media_reference', 'shd_detach_entity_media_reference',
+            'shd_list_entity_root_media_references', 'shd_attach_entity_root_media_reference', 'shd_detach_entity_root_media_reference',
+        ], true)) {
+            $scope = $this->mcpToolProjectScope($tool, $arguments);
+            $ownerProject = is_array($scope) ? trim((string) ($scope['project'] ?? '')) : '';
+            if ($ownerProject === '') {
+                return $this->jsonRpcError($payload, -32003, 'MCP Files operation access denied.', 403);
+            }
+            request()->attributes->set('mcp_media_reference_owner_project', $ownerProject);
+        }
+
+        return null;
+    }
+
+    /**
+     * Validate project/entity existence, org/project isolation, personal agent namespaces,
+     * and controller MCP toggles without repeating general RBAC/ACL evaluation.
+     *
+     * @param  array<string, mixed>  $scope
+     * @param  array<string, mixed>  $arguments
+     * @return array{status:int,body:string}|null
+     */
+    private function mcpScopeObjectDomainError(array $payload, ShdUser $user, array $scope, string $module, string $tool, array $arguments): ?array
+    {
+        if (($scope['module'] ?? '') === self::UNKNOWN_PROJECT_MODULE) {
+            return $this->jsonRpcError($payload, -32003, 'MCP module access denied.', 403);
+        }
+
+        $requiredModule = trim((string) ($scope['module'] ?? '')) ?: trim($module);
+        $referenceModule = trim((string) ($scope['project_reference_module'] ?? $requiredModule));
+
+        $projectReferences = [];
+        $projectCode = trim((string) ($scope['project'] ?? ''));
+        if ($projectCode !== '') {
+            $projectReferences[] = ['kind' => 'code', 'value' => $projectCode];
+        }
+        $projectId = trim((string) ($scope['project_id'] ?? ''));
+        if ($projectId !== '') {
+            $projectReferences[] = ['kind' => 'id', 'value' => $projectId];
+        }
+        foreach ((array) ($scope['project_ids'] ?? []) as $value) {
+            $value = trim((string) $value);
+            if ($value !== '') {
+                $projectReferences[] = ['kind' => 'id', 'value' => $value];
+            }
+        }
+        $projectReferences = array_values(array_unique($projectReferences, SORT_REGULAR));
+        if ($projectReferences === [] && (bool) ($scope['project_required'] ?? false)) {
+            return $this->jsonRpcError($payload, -32003, 'Project access denied.', 403);
+        }
+
+        $project = null;
+        $organizations = app(CurrentOrganizationResolver::class);
+        $currentOrgId = (int) ($organizations->currentOrganizationId($user, request()) ?? 0);
+        foreach ($projectReferences as $reference) {
+            if ($referenceModule === 'agents' && ($reference['kind'] ?? '') === 'code'
+                && \App\Services\Agent\AgentAclService::isPersonalProjectCode((string) ($reference['value'] ?? ''))) {
+                $personalAllowed = $this->authorizePersonalSshCredentialTarget($user, (string) $reference['value'], $tool, $arguments)
+                    || app(\App\Mcp\Catalog\AgentMcpTerminalToolCatalogProvider::class)->authorizePersonalTarget($tool, $arguments, request())
+                    || app(\App\Mcp\Catalog\AgentNetworkDiagnosticsToolCatalogProvider::class)->authorizePersonalTarget($tool, $arguments, request())
+                    || app(\App\Mcp\Catalog\AgentRemoteAccessToolCatalogProvider::class)->authorizePersonalTarget($tool, $arguments, request())
+                    || app(\App\Mcp\Catalog\AgentDockerToolCatalogProvider::class)->authorizePersonalTarget($tool, $arguments, request())
+                    || app(\App\Mcp\Catalog\AgentControllerConfigToolCatalogProvider::class)->authorizePersonalTarget($tool, $arguments, request());
+                if (! $personalAllowed) {
+                    return $this->jsonRpcError($payload, -32003, 'Project access denied.', 403);
+                }
+                continue;
+            }
+
+            $organizationTaskProject = in_array($referenceModule, ['tasks', 'time-tracking'], true)
+                ? $this->mcpOrganizationTaskProjectReference($user, $reference, $referenceModule === 'time-tracking')
+                : null;
+            if ($organizationTaskProject === true) {
+                continue;
+            }
+            $candidate = $organizationTaskProject === false ? null : $this->mcpProjectReference(
+                (string) ($reference['kind'] ?? ''),
+                (string) ($reference['value'] ?? ''),
+                $referenceModule,
+            );
+            if (! $candidate instanceof ProjectRepo
+                || ($currentOrgId > 0 && (int) $candidate->organization_id !== $currentOrgId)
+                || ! $organizations->userCanAccessProject($user, $candidate)) {
+                return $this->jsonRpcError($payload, -32003, 'Project access denied.', 403);
+            }
+            if (! $project instanceof ProjectRepo || ($reference['kind'] ?? '') === 'code') {
+                $project = $candidate;
+            }
+        }
+
+        $controllerId = trim((string) ($scope['controller'] ?? ''));
+        if ($controllerId !== '') {
+            if (! $project instanceof ProjectRepo) {
                 return $this->jsonRpcError($payload, -32003, 'Controller access denied.', 403);
             }
-            $controllerAccess = app(ControllerSourceAccessService::class);
-            $managesControllerMcpAccess = in_array($scopeTool, [
-                'shd_agents_get_controller_mcp_access',
-                'shd_agents_set_controller_mcp_access',
-            ], true);
-            if (! $managesControllerMcpAccess && $controllerAccess->mcpAccessControlled($controller)) {
-                if ($controllerAccess->isAiAgentRequest()) {
-                    if (! $controllerAccess->aiAgentAccessAllowed($controller)) {
-                        return $this->jsonRpcError(
-                            $payload,
-                            -32003,
-                            'SHD AI agents access is disabled for this controller.',
-                            403,
-                            ['error' => \App\Services\Agent\AgentRemoteAccessError::errorObject('ai_agent_access_disabled')],
-                        );
-                    }
-                } elseif (! $controllerAccess->mcpAccessAllowed($controller)) {
+
+            return $this->mcpControllerToggleErrorForProject($payload, trim((string) ($scope['tool'] ?? $tool)), $controllerId, $project);
+        }
+
+        return null;
+    }
+
+    /**
+     * Object/domain-only controller MCP toggle check (no general ACL re-entry).
+     *
+     * @return array{status:int,body:string}|null
+     */
+    private function mcpControllerToggleError(array $payload, string $module): ?array
+    {
+        if ($this->payloadMethod($payload) !== 'tools/call') {
+            return null;
+        }
+        $tool = trim((string) ($payload['params']['name'] ?? ''));
+        $arguments = $payload['params']['arguments'] ?? [];
+        $scope = $this->mcpToolProjectScope($tool, is_array($arguments) ? $arguments : []);
+        if ($scope === null) {
+            return null;
+        }
+        $controllerId = trim((string) ($scope['controller'] ?? ''));
+        if ($controllerId === '') {
+            return null;
+        }
+        $requiredModule = trim((string) ($scope['module'] ?? '')) ?: trim($module);
+        $referenceModule = trim((string) ($scope['project_reference_module'] ?? $requiredModule));
+        $project = null;
+        $projectCode = trim((string) ($scope['project'] ?? ''));
+        if ($projectCode !== '') {
+            $project = $this->mcpProjectReference('code', $projectCode, $referenceModule);
+        } elseif (($projectId = trim((string) ($scope['project_id'] ?? ''))) !== '') {
+            $project = $this->mcpProjectReference('id', $projectId, $referenceModule);
+        }
+        if (! $project instanceof ProjectRepo) {
+            return null;
+        }
+
+        $scopeTool = trim((string) ($scope['tool'] ?? $tool));
+
+        return $this->mcpControllerToggleErrorForProject($payload, $scopeTool, $controllerId, $project);
+    }
+
+    /** @return array{status:int,body:string}|null */
+    private function mcpControllerToggleErrorForProject(array $payload, string $scopeTool, string $controllerId, ProjectRepo $project): ?array
+    {
+        $controller = ProjectControllerModel::query()
+            ->where('project_code', (string) $project->project_code)
+            ->where('controller_id', $controllerId)
+            ->first();
+        if (! $controller instanceof ProjectControllerModel) {
+            return $this->jsonRpcError($payload, -32003, 'Controller access denied.', 403);
+        }
+        $controllerAccess = app(ControllerSourceAccessService::class);
+        $managesControllerMcpAccess = in_array($scopeTool, [
+            'shd_agents_get_controller_mcp_access',
+            'shd_agents_set_controller_mcp_access',
+        ], true);
+        if (! $managesControllerMcpAccess && $controllerAccess->mcpAccessControlled($controller)) {
+            if ($controllerAccess->isAiAgentRequest()) {
+                if (! $controllerAccess->aiAgentAccessAllowed($controller)) {
                     return $this->jsonRpcError(
                         $payload,
                         -32003,
-                        'MCP access is disabled for this controller.',
+                        'SHD AI agents access is disabled for this controller.',
                         403,
-                        ['error' => \App\Services\Agent\AgentRemoteAccessError::errorObject('mcp_access_disabled')],
+                        ['error' => \App\Services\Agent\AgentRemoteAccessError::errorObject('ai_agent_access_disabled')],
                     );
                 }
+            } elseif (! $controllerAccess->mcpAccessAllowed($controller)) {
+                return $this->jsonRpcError(
+                    $payload,
+                    -32003,
+                    'MCP access is disabled for this controller.',
+                    403,
+                    ['error' => \App\Services\Agent\AgentRemoteAccessError::errorObject('mcp_access_disabled')],
+                );
             }
         }
 

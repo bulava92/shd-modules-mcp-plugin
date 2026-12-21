@@ -85,8 +85,13 @@ trait McpToolsExecutionActions
     use McpTasksAndDocumentsExecutionOperations;
     use McpNotesAndFilesExecutionOperations;
 
-    /** @return array{status:int,body:string}|null */
-    private function mcpAirBaseOperationError(array $payload): ?array
+    /**
+     * Object/domain-only AirBase preconditions (production maintenance, known action,
+     * canonical base_public_id) without repeating general ACL checks.
+     *
+     * @return array{status:int,body:string}|null
+     */
+    private function mcpAirBaseDomainError(array $payload): ?array
     {
         if ($this->payloadMethod($payload) !== 'tools/call') {
             return null;
@@ -106,9 +111,21 @@ trait McpToolsExecutionActions
             return $this->jsonRpcError($payload, -32003, 'MCP AirBase operation is not registered.', 403);
         }
 
-        $user = $this->validatedMcpUser;
-        if (! $user instanceof ShdUser) {
-            return $this->jsonRpcError($payload, -32001, 'Unable to resolve MCP user.', 401);
+        $scope = $this->mcpToolProjectScope($tool, $arguments);
+        $scope = is_array($scope) ? $scope : [];
+        $baseSubject = $this->mcpAirBaseSubject($arguments, $scope);
+        if (is_string($baseSubject) && trim($baseSubject) !== '') {
+            $context = app(\App\Services\AirBase\Infrastructure\AirBaseContextResolver::class)
+                ->resolve(request(), trim($baseSubject));
+            if (app(\App\Services\AirBase\Runtime\AirBaseProductionMaintenanceService::class)
+                ->unavailableInProduction($context)) {
+                return $this->jsonRpcError(
+                    $payload,
+                    -32003,
+                    \App\Support\LegacyI18n::t('AirBase_ProductionMaintenanceUnavailable'),
+                    503,
+                );
+            }
         }
 
         $baseExemptTools = [
@@ -124,6 +141,33 @@ trait McpToolsExecutionActions
             if (! $base || ! hash_equals((string) $base->public_id, $basePublicId)) {
                 return $this->jsonRpcError($payload, -32602, 'The base must be a canonical base_public_id returned by shd_airbase_project_catalog or shd_airbase_catalog.', 422);
             }
+        }
+
+        return null;
+    }
+
+    /** @return array{status:int,body:string}|null */
+    private function mcpAirBaseOperationError(array $payload): ?array
+    {
+        if ($this->payloadMethod($payload) !== 'tools/call') {
+            return null;
+        }
+
+        $tool = trim((string) ($payload['params']['name'] ?? ''));
+        $arguments = $payload['params']['arguments'] ?? [];
+        $arguments = is_array($arguments) ? $arguments : [];
+        $operations = $this->mcpAirBaseOperations($tool, $arguments);
+        if ($operations === null && $this->mcpToolModule($tool, $arguments) !== 'airbase') {
+            return null;
+        }
+        $domainError = $this->mcpAirBaseDomainError($payload);
+        if ($domainError !== null) {
+            return $domainError;
+        }
+
+        $user = $this->validatedMcpUser;
+        if (! $user instanceof ShdUser) {
+            return $this->jsonRpcError($payload, -32001, 'Unable to resolve MCP user.', 401);
         }
 
         $scope = $this->mcpToolProjectScope($tool, $arguments);

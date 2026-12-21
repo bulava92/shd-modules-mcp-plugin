@@ -19,6 +19,9 @@
 				<form class="card auth-card auth-form profile-card-theme" method="post" action="{{ route('mcp.oauth.authorize') }}">
 					@csrf
 					<input type="hidden" name="organization_id" value="{{ $organizationId }}">
+					@if (! empty($consentRef))
+						<input type="hidden" name="consent_ref" value="{{ $consentRef }}">
+					@endif
 					@foreach (['response_type', 'client_id', 'redirect_uri', 'scope', 'state', 'resource', 'code_challenge', 'code_challenge_method'] as $field)
 						@if (array_key_exists($field, $requestData))
 							<input type="hidden" name="{{ $field }}" value="{{ $requestData[$field] }}">
