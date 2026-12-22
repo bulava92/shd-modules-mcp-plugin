@@ -590,7 +590,8 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 
 			tokens.value = [item, ...tokens.value];
 			if (item.status === 'active') {
-				selectedDiagnosticTokenId.value = Number(item.id);
+				const numericId = Number(item.id);
+				selectedDiagnosticTokenId.value = Number.isFinite(numericId) ? numericId : item.id;
 			}
 			// Keep one-time secret ONLY in ephemeral dialog ref; cleared immediately on dialog close/unmount.
 			createdTokenSecret.value = tokenSecret;
