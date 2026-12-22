@@ -19,8 +19,12 @@ test('CHATGPT-SETUP.md and plugin READMEs advertise the canonical MCP endpoint',
   assert.match(chatgptSetup, /Keep the app URL as\s+`https:\/\/tun\.shd\.guru\/mcp`/);
 
   const rootReadme = await readFile(new URL('../README.md', import.meta.url), 'utf8');
-  assert.ok(rootReadme.includes(`set the MCP URL to \`${CANONICAL_MCP_URL}\``));
+  assert.ok(rootReadme.includes(`\`${CANONICAL_MCP_URL}\``));
   assert.ok(!rootReadme.includes('https://shd.xyz.su/mcp'));
+
+  const readmeDetails = await readFile(new URL('../docs/readme-details.md', import.meta.url), 'utf8');
+  assert.ok(readmeDetails.includes(`set the MCP URL to \`${CANONICAL_MCP_URL}\``));
+  assert.ok(!readmeDetails.includes('https://shd.xyz.su/mcp'));
 
   const pluginReadme = await readFile(new URL('../plugins/shd-mcp-plugin/README.md', import.meta.url), 'utf8');
   assert.ok(pluginReadme.includes(`The package points to \`${CANONICAL_MCP_URL}\``));

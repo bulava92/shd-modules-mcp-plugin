@@ -230,6 +230,7 @@ trait McpToolsExecutionActions
             'shd_render_airbase_preview_widget' => ['airbase.read'],
             'shd_airbase_ai_assistant_chat',
             'shd_airbase_ai_assistant_turn_undo' => ['airbase.comment'],
+            'shd_airbase_add_select_options',
             'shd_airbase_restore_field_options' => ['airbase.manage'],
             'shd_airbase_dashboard_create',
             'shd_airbase_dashboard_update',
