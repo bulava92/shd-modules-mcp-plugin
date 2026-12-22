@@ -998,12 +998,7 @@ trait McpDomainExecutionAccessOperations
             $user,
             $operation,
             $subject ?? $organization,
-            [
-                'organization' => $organization,
-                'transport' => 'mcp',
-                'request' => request(),
-                'transport_authenticated' => true,
-            ],
+            $this->mcpAccessContext(['organization' => $organization]),
         );
     }
 

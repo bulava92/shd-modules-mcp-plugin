@@ -102,7 +102,10 @@ final class McpVisibleModulesReader
         abort_if($existingOrganizationId > 0 && $existingOrganizationId !== $organizationId, 403);
         $hadOrganization = $request->attributes->has('mcp_token_organization_id');
         $previousOrganization = $request->attributes->get('mcp_token_organization_id');
+        $hadWebCatalogContext = $request->attributes->has('mcp_web_catalog_context');
+        $previousWebCatalogContext = $request->attributes->get('mcp_web_catalog_context');
         $request->attributes->set('mcp_token_organization_id', $organizationId);
+        $request->attributes->set('mcp_web_catalog_context', true);
         try {
             $modules = $this->visibleModules(app(McpHttpController::class)->allowedModulesForUser($actor));
         } finally {
@@ -110,6 +113,11 @@ final class McpVisibleModulesReader
                 $request->attributes->set('mcp_token_organization_id', $previousOrganization);
             } else {
                 $request->attributes->remove('mcp_token_organization_id');
+            }
+            if ($hadWebCatalogContext) {
+                $request->attributes->set('mcp_web_catalog_context', $previousWebCatalogContext);
+            } else {
+                $request->attributes->remove('mcp_web_catalog_context');
             }
         }
 

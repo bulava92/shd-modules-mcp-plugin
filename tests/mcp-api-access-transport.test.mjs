@@ -242,3 +242,98 @@ test('store.confirmRevoke updates state on confirmed token and oauth revoke', as
 	assert.equal(oauthSetup.store.revokeTarget.value, null);
 	assert.equal(oauthSetup.notifications.at(-1)?.type, 'success');
 });
+
+test('api.fetchTokens requests section=tokens dependency endpoint', async () => {
+	const requestedUrls = [];
+	const api = createMcpApiAccessApi({
+		fetchImpl: async (url) => {
+			requestedUrls.push(url);
+			return {
+				ok: true,
+				status: 200,
+				text: async () => JSON.stringify({ success: true, tokens: [], tokens_error: null }),
+			};
+		},
+	});
+
+	await api.fetchTokens('/mcp/access');
+	await api.fetchTokens('/mcp/access?format=json');
+	assert.deepEqual(requestedUrls, ['/mcp/access?section=tokens', '/mcp/access?format=json&section=tokens']);
+});
+
+test('store isolates token list errors, retains valid catalog, and retries only tokens dependency', async () => {
+	const requestedUrls = [];
+	const notifications = [];
+	let mode = 'recover';
+
+	const store = createMcpApiAccessStore(
+		{
+			mode: 'mcp-access',
+			permissions: { mcp_read: true, mcp_manage: true, create: true, update: true, revoke: true },
+			urls: { access: '/mcp/access', token_create: '/mcp/access/tokens' },
+			initial: {
+				success: true,
+				endpoint: 'https://tun.shd.guru/dev/mcp',
+				module_endpoints: { tasks: 'https://tun.shd.guru/dev/tasks/mcp' },
+				capabilities: { modules: ['tasks'], tools_count: 3, tool_groups: { tasks: ['a', 'b', 'c'] }, resources_count: 0, resources: [], prompts_count: 0, prompts: [] },
+				tokens: [],
+				tokens_error: {
+					code: 'mcp_tokens_unavailable',
+					kind: 'service_unavailable',
+					status: 503,
+					message: 'Tokens unavailable',
+					retryable: true,
+				},
+			},
+		},
+		{
+			fetchImpl: async (url) => {
+				requestedUrls.push(url);
+				if (mode === 'forbidden') {
+					return {
+						ok: false,
+						status: 403,
+						text: async () => JSON.stringify({
+							success: false,
+							error: { code: 'mcp_tokens_forbidden', message: 'Forbidden' },
+						}),
+					};
+				}
+				return {
+					ok: true,
+					status: 200,
+					text: async () => JSON.stringify({
+						success: true,
+						tokens: [{ id: 'tok_mcp_9', name: 'CLI', status: 'active', prefix: 'shd_' }],
+						tokens_error: null,
+					}),
+				};
+			},
+			notify: (message, type) => notifications.push({ message, type }),
+			t: (key, fallback) => fallback || key,
+		}
+	);
+
+	assert.equal(store.hasLoaded.value, true);
+	assert.equal(store.endpoint.value, 'https://tun.shd.guru/dev/mcp');
+	assert.deepEqual(store.capabilities.modules, ['tasks']);
+	assert.equal(store.error.value, null);
+	assert.equal(store.tokensError.value?.kind, 'service_unavailable');
+	assert.equal(store.tokensError.value?.retryable, true);
+
+	await store.refreshTokens();
+	assert.deepEqual(requestedUrls, ['/mcp/access?section=tokens']);
+	assert.equal(store.tokensError.value, null);
+	assert.equal(store.tokens.value.length, 1);
+	assert.equal(store.tokens.value[0].id, 'tok_mcp_9');
+	assert.deepEqual(store.capabilities.modules, ['tasks']);
+
+	mode = 'forbidden';
+	await store.refreshTokens();
+	assert.equal(store.tokensError.value?.kind, 'forbidden');
+	assert.equal(store.tokensError.value?.status, 403);
+	assert.equal(store.tokensError.value?.retryable, false);
+	assert.deepEqual(store.capabilities.modules, ['tasks']);
+	assert.equal(store.error.value, null);
+	assert.equal(notifications.at(-1)?.type, 'error');
+});

@@ -20,11 +20,35 @@
 			</template>
 
 			<div
-				v-if="store.loading.value && !store.hasLoaded.value"
+				v-if="(store.loading.value && !store.hasLoaded.value) || (store.tokensLoading.value && store.tokens.value.length === 0)"
 				class="mcp-api-surface__schema-state"
 				role="status"
 			>
 				{{ store.t('Common_Loading') }}
+			</div>
+
+			<div
+				v-else-if="store.tokensError.value"
+				class="shd-notice shd-notice--between mcp-api-surface__alert"
+				:class="tokensAlertToneClass"
+				role="alert"
+				:data-mcp-tokens-state="store.tokensError.value.kind === 'forbidden' || store.tokensError.value.kind === 'unauthorized' ? 'forbidden' : 'unavailable'"
+			>
+				<div class="mcp-api-surface__alert-copy">
+					<strong>{{ store.tokensError.value.message || store.t('Common_ErrorLoading') }}</strong>
+					<span v-if="store.tokensError.value.status" class="mcp-api-surface__alert-code">
+						HTTP {{ store.tokensError.value.status }}
+					</span>
+				</div>
+				<button
+					v-if="store.tokensError.value.retryable !== false && store.tokensError.value.kind !== 'forbidden' && store.tokensError.value.kind !== 'unauthorized'"
+					type="button"
+					class="pb-btn"
+					:disabled="store.tokensLoading.value"
+					@click="store.refreshTokens()"
+				>
+					{{ store.t('Common_Retry') }}
+				</button>
 			</div>
 
 			<div
@@ -255,8 +279,21 @@ const renameError = ref('');
 const renameInputRef = ref(null);
 
 const canCreateToken = computed(() =>
-	Boolean(props.store.permissions.mcp_manage && props.store.permissions.create && props.store.urls.token_create)
+	Boolean(
+		props.store.permissions.mcp_manage
+		&& props.store.permissions.create
+		&& props.store.urls.token_create
+		&& props.store.tokensError.value?.kind !== 'forbidden'
+		&& props.store.tokensError.value?.kind !== 'unauthorized'
+	)
 );
+const tokensAlertToneClass = computed(() => {
+	const kind = props.store.tokensError.value?.kind || '';
+	if (kind === 'rate_limited' || kind === 'timeout' || kind === 'offline') {
+		return 'shd-notice--warning mcp-api-surface__alert--warn';
+	}
+	return 'shd-notice--error mcp-api-surface__alert--danger';
+});
 const canRenameToken = computed(() =>
 	Boolean(props.store.permissions.mcp_manage && props.store.permissions.update && props.store.urls.token_rename_template)
 );

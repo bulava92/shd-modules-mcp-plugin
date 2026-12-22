@@ -22,9 +22,41 @@ use App\Services\Organizations\OrganizationModuleAccess;
 use App\Services\Proposals\ProposalAccessService;
 use App\Services\Scheduling\SchedulingAccessService;
 use App\Services\Services\ServicesAccessService;
+use Illuminate\Http\Request;
 
 trait McpHttpAccessAuthorization
 {
+    private function mcpAccessTransport(?Request $request = null): string
+    {
+        $activeRequest = $request ?? request();
+        if ($activeRequest instanceof Request
+            && $activeRequest->attributes->get('mcp_web_catalog_context') === true
+            && $activeRequest->attributes->get('mcp_transport_authenticated') !== true
+            && $activeRequest->attributes->get('mcp_token_authenticated') !== true
+            && $activeRequest->attributes->get('mcp_access_exec_verified') !== true) {
+            return 'web';
+        }
+
+        return 'mcp';
+    }
+
+    /**
+     * @param  array<string, mixed>  $extra
+     * @return array<string, mixed>
+     */
+    private function mcpAccessContext(array $extra = [], ?Request $request = null): array
+    {
+        $activeRequest = $request ?? request();
+        $transport = $this->mcpAccessTransport($activeRequest);
+
+        return [
+            ...$extra,
+            'transport' => $transport,
+            'request' => $activeRequest,
+            'transport_authenticated' => $transport === 'mcp',
+        ];
+    }
+
     private function userCanReadMcp(
         ?ShdUser $user,
         string $module = '',
@@ -88,15 +120,21 @@ trait McpHttpAccessAuthorization
             return true;
         }
 
+        $transport = $this->mcpAccessTransport();
+        if ($transport === 'web' && ! $panelModuleRequest) {
+            $mcpOrganization = $organizationId > 0
+                ? app(CurrentOrganizationResolver::class)->organizationById($organizationId)
+                : app(CurrentOrganizationResolver::class)->currentOrganization($user, request());
+            if (! $mcpOrganization || ! app(OrganizationModuleAccess::class)->isEnabled($mcpOrganization, 'mcp')) {
+                return false;
+            }
+        }
+
         if (! $panelModuleRequest && ! app(AccessDecisionService::class)->allows(
             $user,
             $transportOperation,
             null,
-            [
-                'transport' => 'mcp',
-                'request' => request(),
-                'transport_authenticated' => true,
-            ],
+            $this->mcpAccessContext(),
         )) {
             return false;
         }
@@ -173,9 +211,7 @@ trait McpHttpAccessAuthorization
             if ($scopeProbe && $access === 'read') {
                 $organization = app(CurrentOrganizationResolver::class)->currentOrganization($user, request());
                 return $this->mcpCanonicalOperationAllowed($user, 'files.read', null, true)
-                    || ($organization instanceof Organization && $user->hasOrganizationCapability('files.read', $organization, null, [
-                        'request' => request(), 'transport' => 'mcp', 'transport_authenticated' => true, 'scope_probe' => false,
-                    ]));
+                    || ($organization instanceof Organization && $user->hasOrganizationCapability('files.read', $organization, null, $this->mcpAccessContext(['scope_probe' => false])));
             }
 
             return app(FilesAccessService::class)->canAccessFilesTransportForUser($user, $access, $subject);
@@ -220,13 +256,10 @@ trait McpHttpAccessAuthorization
                     $user,
                     $operation,
                     null,
-                    [
+                    $this->mcpAccessContext([
                         'organization' => $organization,
-                        'transport' => 'mcp',
-                        'request' => request(),
-                        'transport_authenticated' => true,
                         'scope_probe' => $scopeProbe,
-                    ],
+                    ]),
                 )) {
                     return true;
                 }
@@ -238,13 +271,10 @@ trait McpHttpAccessAuthorization
                         $user,
                         $operation,
                         $candidate,
-                        [
+                        $this->mcpAccessContext([
                             'organization' => $candidate,
-                            'transport' => 'mcp',
-                            'request' => request(),
-                            'transport_authenticated' => true,
                             'scope_probe' => $scopeProbe,
-                        ],
+                        ]),
                     )) {
                         return true;
                     }
@@ -276,12 +306,7 @@ trait McpHttpAccessAuthorization
                 $user,
                 $operation,
                 $subject ?? $organization,
-                [
-                    'organization' => $organization,
-                    'transport' => 'mcp',
-                    'request' => request(),
-                    'transport_authenticated' => true,
-                ],
+                $this->mcpAccessContext(['organization' => $organization]),
             );
         }
 
@@ -577,12 +602,7 @@ trait McpHttpAccessAuthorization
                 $user,
                 $operation,
                 $subject,
-                [
-                    'organization' => $organization,
-                    'transport' => 'mcp',
-                    'request' => request(),
-                    'transport_authenticated' => true,
-                ],
+                $this->mcpAccessContext(['organization' => $organization]),
             )) {
                 return true;
             }
@@ -847,11 +867,7 @@ trait McpHttpAccessAuthorization
             $user,
             $candidate,
             ['function_id' => 'agents.controller_settings', 'operation_class' => 'read'],
-            [
-                'transport' => 'mcp',
-                'request' => request(),
-                'transport_authenticated' => true,
-            ],
+            $this->mcpAccessContext(),
         );
         if (is_array($ownerScope) && in_array((string) ($ownerScope['reason_code'] ?? ''), [
             'project_owner',

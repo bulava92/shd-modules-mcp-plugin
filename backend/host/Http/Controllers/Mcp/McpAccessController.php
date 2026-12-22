@@ -29,6 +29,7 @@ use Illuminate\Validation\ValidationException;
 use Laravel\Mcp\Enums\ProtocolVersion;
 use Laravel\Mcp\Server\Contracts\HasUriTemplate;
 use RuntimeException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Throwable;
 
 class McpAccessController extends Controller
@@ -102,18 +103,43 @@ class McpAccessController extends Controller
         'mail' => 'Mail_Title',
     ];
 
-    public function show(Request $request, McpHttpController $mcpController): JsonResponse|View
+    public function show(Request $request, McpHttpController $mcpController): JsonResponse|Response|View
     {
         $user = $this->userWithAccess($request, 'mcp.read');
         $wantsHtml = $this->wantsHtmlSurface($request);
+
+        if (! $wantsHtml && strtolower(trim((string) $request->query('section', ''))) === 'tokens') {
+            $tokenState = $this->loadTokensForUser((int) $user->id, $user, $request);
+            if ($tokenState['error'] !== null) {
+                return response()->json([
+                    'success' => false,
+                    'tokens' => [],
+                    'tokens_error' => $tokenState['error'],
+                    'error' => $tokenState['error'],
+                ], (int) $tokenState['error']['status'])->header('Cache-Control', 'no-store');
+            }
+
+            return response()->json([
+                'success' => true,
+                'tokens' => $tokenState['tokens'],
+                'tokens_error' => null,
+            ])->header('Cache-Control', 'no-store');
+        }
+
         $canRunDiagnostics = $this->canAccess($user, 'auth-profile.transport.diagnostics', $request);
         $canManageTokens = $this->canAccess($user, 'mcp.manage', $request);
-        $allowedModules = $mcpController->allowedModulesForUser($user);
+        $originalRequest = app()->bound('request') ? app('request') : $request;
         $catalogRequest = Request::createFrom($request);
         $catalogRequest->setUserResolver(static fn (): ShdUser => $user);
         $catalogRequest->attributes->set('mcp_module', '');
-        $catalogRequest->attributes->set('mcp_allowed_modules', $allowedModules);
+        $catalogRequest->attributes->set('mcp_web_catalog_context', true);
+        $catalogRequest->attributes->remove('mcp_transport_authenticated');
+        $catalogRequest->attributes->remove('mcp_token_authenticated');
+        $catalogRequest->attributes->remove('mcp_access_exec_verified');
         try {
+            app()->instance('request', $catalogRequest);
+            $allowedModules = $mcpController->allowedModulesForUser($user);
+            $catalogRequest->attributes->set('mcp_allowed_modules', $allowedModules);
             $capabilities = $this->capabilities($catalogRequest, $allowedModules);
         } catch (Throwable $exception) {
             report($exception);
@@ -124,21 +150,25 @@ class McpAccessController extends Controller
             ];
 
             if ($wantsHtml) {
-                return view('mcp.access', [
+                return response()->view('mcp.access', [
                     'mcpApiBootstrap' => app(McpApiAccessBootstrapService::class)->forMcpAccess(
                         $request,
                         $user,
                         null,
                         $errorPayload,
                     ),
-                ]);
+                ])->header('Cache-Control', 'no-store');
             }
 
             return response()->json([
                 'success' => false,
                 'error' => $errorPayload,
             ], 503)->header('Cache-Control', 'no-store');
+        } finally {
+            app()->instance('request', $originalRequest);
         }
+
+        $tokenState = $this->loadTokensForUser((int) $user->id, $user, $request);
 
         $isDev = strcasecmp((string) $request->getHost(), (string) config('hosts.dev', 'dev-pm.shd.guru')) === 0
             || ($request->isFromTrustedProxy() && trim((string) $request->header('X-Forwarded-Prefix', '')) === '/dev');
@@ -167,22 +197,23 @@ class McpAccessController extends Controller
                 'authorization_server_metadata' => $mcpPublicBase.'/.well-known/oauth-authorization-server',
                 'protected_resource_metadata' => $mcpPublicBase.'/.well-known/oauth-protected-resource/mcp',
             ],
-            'tokens' => $this->tokensForUser((int) $user->id, $user, $request),
+            'tokens' => $tokenState['tokens'],
+            'tokens_error' => $tokenState['error'],
             'capabilities' => $capabilities,
             'diagnostics' => $canRunDiagnostics ? self::DIAGNOSTIC_ACTIONS : [],
         ];
 
         if ($wantsHtml) {
-            return view('mcp.access', [
+            return response()->view('mcp.access', [
                 'mcpApiBootstrap' => app(McpApiAccessBootstrapService::class)->forMcpAccess(
                     $request,
                     $user,
                     $payload,
                 ),
-            ]);
+            ])->header('Cache-Control', 'no-store');
         }
 
-        return response()->json($payload);
+        return response()->json($payload)->header('Cache-Control', 'no-store');
     }
 
     public function downloadLogo(Request $request, McpLogoDownloadService $logos): Response|JsonResponse
@@ -425,6 +456,68 @@ class McpAccessController extends Controller
             : null;
     }
 
+    /**
+     * @return array{
+     *     tokens: list<array<string, mixed>>,
+     *     error: array{code: string, kind: string, status: int, message: string, retryable: bool}|null
+     * }
+     */
+    private function loadTokensForUser(int $userId, ?ShdUser $user = null, ?Request $request = null): array
+    {
+        try {
+            return [
+                'tokens' => $this->tokensForUser($userId, $user, $request),
+                'error' => null,
+            ];
+        } catch (Throwable $exception) {
+            report($exception);
+
+            return [
+                'tokens' => [],
+                'error' => $this->classifyTokenListError($exception),
+            ];
+        }
+    }
+
+    /** @return array{code: string, kind: string, status: int, message: string, retryable: bool} */
+    private function classifyTokenListError(Throwable $exception): array
+    {
+        $status = $exception instanceof HttpExceptionInterface
+            ? $exception->getStatusCode()
+            : (int) $exception->getCode();
+        $message = $exception->getMessage();
+
+        if ($status === 403 || str_contains($message, 'token_operation_forbidden')) {
+            return [
+                'code' => 'mcp_tokens_forbidden',
+                'kind' => 'forbidden',
+                'status' => 403,
+                'message' => (string) tr('Common_AccessDenied'),
+                'retryable' => false,
+            ];
+        }
+
+        if ($status === 401) {
+            return [
+                'code' => 'mcp_tokens_unauthorized',
+                'kind' => 'unauthorized',
+                'status' => 401,
+                'message' => (string) tr('Common_AccessDenied'),
+                'retryable' => false,
+            ];
+        }
+
+        $httpStatus = in_array($status, [429, 503, 504], true) ? $status : 503;
+
+        return [
+            'code' => 'mcp_tokens_unavailable',
+            'kind' => $httpStatus === 429 ? 'rate_limited' : 'service_unavailable',
+            'status' => $httpStatus,
+            'message' => (string) tr('Common_ErrorLoading'),
+            'retryable' => true,
+        ];
+    }
+
     private function tokensForUser(int $userId, ?ShdUser $user = null, ?Request $request = null): array
     {
         $actor = $user ?? ShdUser::query()->find($userId);
@@ -473,6 +566,9 @@ class McpAccessController extends Controller
     private function accessErrorResponse(RuntimeException $e): JsonResponse
     {
         $code = (int) $e->getCode();
+        if ($code === 0 && str_contains($e->getMessage(), 'token_operation_forbidden')) {
+            $code = 403;
+        }
         $status = in_array($code, [400, 401, 403, 404, 409, 422, 429, 503, 504], true) ? $code : 503;
 
         return response()->json(['success' => false, 'message' => $e->getMessage()], $status)

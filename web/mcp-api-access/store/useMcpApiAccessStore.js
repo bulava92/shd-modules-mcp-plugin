@@ -96,6 +96,7 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 	});
 
 	let activeRefreshController = null;
+	let activeTokensRefreshController = null;
 
 	const mode = ref(initialBootstrap?.mode === 'api-docs' ? 'api-docs' : 'mcp-access');
 	const activeTab = ref('connection');
@@ -184,8 +185,10 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 	const diagnosticResults = ref([]);
 
 	const loading = ref(false);
+	const tokensLoading = ref(false);
 	const hasLoaded = ref(false);
 	const error = ref(null);
+	const tokensError = ref(null);
 	const pendingKeys = reactive(new Set());
 
 	// Strictly ephemeral in-memory dialog state.
@@ -246,6 +249,9 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 		}
 
 		tokens.value = Array.isArray(payload.tokens) ? payload.tokens.map((item) => ({ ...item })) : [];
+		tokensError.value = payload.tokens_error && typeof payload.tokens_error === 'object'
+			? normalizeTokenErrorState(payload.tokens_error)
+			: null;
 
 		if (payload.capabilities && typeof payload.capabilities === 'object') {
 			capabilities.modules = Array.isArray(payload.capabilities.modules) ? [...payload.capabilities.modules] : [];
@@ -513,6 +519,65 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 			code: String(err?.code || 'error'),
 			message: String(err?.message || t('Common_Error', 'Error')),
 		};
+	}
+
+	function normalizeTokenErrorState(err) {
+		const normalized = normalizeErrorState(err);
+		const retryable = typeof err?.retryable === 'boolean'
+			? err.retryable
+			: (normalized.kind !== 'forbidden' && normalized.kind !== 'unauthorized');
+		return {
+			...normalized,
+			retryable,
+		};
+	}
+
+	async function refreshTokens() {
+		if (mode.value !== 'mcp-access') return null;
+		if (!permissions.mcp_read) {
+			tokensError.value = normalizeTokenErrorState({
+				status: 403,
+				kind: 'forbidden',
+				code: 'mcp_tokens_forbidden',
+				message: t('Common_AccessDenied', 'Forbidden'),
+				retryable: false,
+			});
+			return null;
+		}
+		if (activeTokensRefreshController) {
+			activeTokensRefreshController.abort();
+		}
+		const controller = new AbortController();
+		activeTokensRefreshController = controller;
+		tokensLoading.value = true;
+
+		try {
+			const data = await api.fetchTokens(urls.access, { signal: controller.signal });
+			if (activeTokensRefreshController !== controller) return null;
+			tokens.value = Array.isArray(data?.tokens) ? data.tokens.map((item) => ({ ...item })) : [];
+			tokensError.value = data?.tokens_error && typeof data.tokens_error === 'object'
+				? normalizeTokenErrorState(data.tokens_error)
+				: null;
+			if (selectedDiagnosticTokenId.value !== null) {
+				const stillActive = tokens.value.some(
+					(item) => String(item.id) === String(selectedDiagnosticTokenId.value) && item.status === 'active'
+				);
+				if (!stillActive) {
+					selectedDiagnosticTokenId.value = null;
+				}
+			}
+			return data;
+		} catch (err) {
+			if (err?.aborted || activeTokensRefreshController !== controller) return null;
+			tokensError.value = normalizeTokenErrorState(err);
+			notify(tokensError.value.message, 'error');
+			return null;
+		} finally {
+			if (activeTokensRefreshController === controller) {
+				tokensLoading.value = false;
+				activeTokensRefreshController = null;
+			}
+		}
 	}
 
 	async function refreshAccess() {
@@ -836,6 +901,10 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 			activeRefreshController.abort();
 			activeRefreshController = null;
 		}
+		if (activeTokensRefreshController) {
+			activeTokensRefreshController.abort();
+			activeTokensRefreshController = null;
+		}
 	}
 
 	return {
@@ -865,8 +934,10 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 		selectedDiagnosticTokenId,
 		diagnosticResults,
 		loading,
+		tokensLoading,
 		hasLoaded,
 		error,
+		tokensError,
 		pendingKeys,
 		createDialogOpen,
 		createdTokenSecret,
@@ -891,6 +962,7 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 		formatDateTime,
 		copyText,
 		refreshAccess,
+		refreshTokens,
 		clearCreatedTokenSecret,
 		openCreateDialog,
 		closeCreateDialog,
