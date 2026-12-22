@@ -577,19 +577,28 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 
 		try {
 			const data = await api.createToken(urls.token_create, trimmedName);
-			if (data?.item) {
-				tokens.value = [data.item, ...tokens.value];
-				if (data.item.status === 'active') {
-					selectedDiagnosticTokenId.value = Number(data.item.id);
-				}
+			const item = data?.item;
+			const tokenSecret = typeof data?.token === 'string' ? data.token : '';
+			if (!item || typeof item !== 'object' || item.id === undefined || item.id === null || !tokenSecret) {
+				throw createTransportError({
+					status: 0,
+					kind: 'invalid_response',
+					code: 'invalid_response',
+					message: t('Mcp_Diagnostics_InvalidResponse', 'Invalid server response'),
+				});
+			}
+
+			tokens.value = [item, ...tokens.value];
+			if (item.status === 'active') {
+				selectedDiagnosticTokenId.value = Number(item.id);
 			}
 			// Keep one-time secret ONLY in ephemeral dialog ref; cleared immediately on dialog close/unmount.
-			createdTokenSecret.value = typeof data?.token === 'string' && data.token ? data.token : null;
-			createdTokenItem.value = data?.item || null;
+			createdTokenSecret.value = tokenSecret;
+			createdTokenItem.value = item;
 			notify(data?.message || t('Mcp_Token_Created'), 'success');
 
-			if (typeof window !== 'undefined' && data?.item) {
-				window.dispatchEvent(new CustomEvent('shd:mcp-token-created', { detail: { id: data.item.id, name: data.item.name, prefix: data.item.prefix } }));
+			if (typeof window !== 'undefined') {
+				window.dispatchEvent(new CustomEvent('shd:mcp-token-created', { detail: { id: item.id, name: item.name, prefix: item.prefix } }));
 			}
 			return data;
 		} catch (err) {
@@ -665,6 +674,24 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 		try {
 			if (target.kind === 'oauth') {
 				const data = await api.revokeOauthConnection(urls.oauth_revoke_template, target.id);
+				const conn = (data?.item && typeof data.item === 'object')
+					? data.item
+					: (data?.connection && typeof data.connection === 'object' ? data.connection : null);
+				const connId = conn ? (conn.key ?? conn.id) : null;
+				const connConfirmed = Boolean(
+					conn
+					&& (connId === undefined || connId === null || String(connId) === String(target.id))
+					&& (conn.status === undefined || conn.status === 'revoked')
+				);
+				const flagConfirmed = Boolean(data && typeof data === 'object' && (data.revoked === true || data.ok === true || data.status === 'revoked'));
+				if (!connConfirmed && !flagConfirmed) {
+					throw createTransportError({
+						status: 0,
+						kind: 'invalid_response',
+						code: 'invalid_response',
+						message: t('Mcp_Diagnostics_InvalidResponse', 'Invalid server response'),
+					});
+				}
 				oauthConnections.value = oauthConnections.value.map((item) =>
 					item.key === target.id ? { ...item, status: 'revoked' } : item
 				);
@@ -677,15 +704,29 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 			}
 
 			const data = await api.revokeToken(urls.token_revoke_template, target.id);
-			if (data?.item) {
-				if (Number(selectedDiagnosticTokenId.value) === Number(data.item.id)) {
-					selectedDiagnosticTokenId.value = null;
-				}
-				tokens.value = tokens.value.map((item) => (Number(item.id) === Number(data.item.id) ? data.item : item));
+			const item = data?.item;
+			if (
+				!item
+				|| typeof item !== 'object'
+				|| item.id === undefined
+				|| item.id === null
+				|| Number(item.id) !== Number(target.id)
+				|| (item.status !== undefined && item.status !== 'revoked')
+			) {
+				throw createTransportError({
+					status: 0,
+					kind: 'invalid_response',
+					code: 'invalid_response',
+					message: t('Mcp_Diagnostics_InvalidResponse', 'Invalid server response'),
+				});
 			}
+			if (Number(selectedDiagnosticTokenId.value) === Number(item.id)) {
+				selectedDiagnosticTokenId.value = null;
+			}
+			tokens.value = tokens.value.map((existing) => (Number(existing.id) === Number(item.id) ? item : existing));
 			notify(data?.message || t('Mcp_Token_Revoked'), 'success');
-			if (typeof window !== 'undefined' && data?.item) {
-				window.dispatchEvent(new CustomEvent('shd:mcp-token-revoked', { detail: { id: data.item.id } }));
+			if (typeof window !== 'undefined') {
+				window.dispatchEvent(new CustomEvent('shd:mcp-token-revoked', { detail: { id: item.id } }));
 			}
 			revokeTarget.value = null;
 			return data;

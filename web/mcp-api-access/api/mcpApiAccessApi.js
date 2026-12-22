@@ -81,13 +81,48 @@ export function createTransportError({ status = 0, kind = '', code = '', message
 	return error;
 }
 
-async function parseJsonSafe(response) {
-	const text = await response.text();
-	if (!text) return {};
+function readTextWithSignal(response, signal) {
+	if (!signal) {
+		return response.text();
+	}
+	if (signal.aborted) {
+		const err = new Error('Aborted');
+		err.name = 'AbortError';
+		return Promise.reject(err);
+	}
+	return new Promise((resolve, reject) => {
+		const onAbort = () => {
+			const err = new Error('Aborted');
+			err.name = 'AbortError';
+			reject(err);
+		};
+		signal.addEventListener('abort', onAbort, { once: true });
+		Promise.resolve(response.text()).then(
+			(value) => {
+				signal.removeEventListener('abort', onAbort);
+				resolve(value);
+			},
+			(err) => {
+				signal.removeEventListener('abort', onAbort);
+				reject(err);
+			}
+		);
+	});
+}
+
+function parseJsonPayload(text) {
+	const raw = String(text ?? '').trim();
+	if (!raw) {
+		return { ok: false, data: null };
+	}
 	try {
-		return JSON.parse(text);
+		const parsed = JSON.parse(raw);
+		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+			return { ok: false, data: null };
+		}
+		return { ok: true, data: parsed };
 	} catch {
-		return {};
+		return { ok: false, data: null };
 	}
 }
 
@@ -153,6 +188,7 @@ export function createMcpApiAccessApi(options = {}) {
 		}, timeoutMs);
 
 		let response;
+		let text = '';
 		try {
 			response = await fetchImpl(url, {
 				method: upperMethod,
@@ -161,6 +197,7 @@ export function createMcpApiAccessApi(options = {}) {
 				credentials: 'same-origin',
 				signal: controller.signal,
 			});
+			text = await readTextWithSignal(response, controller.signal);
 		} catch (err) {
 			if (timedOut) {
 				throw createTransportError({
@@ -195,8 +232,9 @@ export function createMcpApiAccessApi(options = {}) {
 			}
 		}
 
-		const data = await parseJsonSafe(response);
+		const parsed = parseJsonPayload(text);
 		if (!response.ok) {
+			const data = parsed.data || {};
 			const kind = classifyTransportStatus(response.status);
 			const code = (data && typeof data.error === 'object' && data.error?.code)
 				? String(data.error.code)
@@ -210,7 +248,16 @@ export function createMcpApiAccessApi(options = {}) {
 			});
 		}
 
-		return data;
+		if (!parsed.ok) {
+			throw createTransportError({
+				status: response.status,
+				kind: 'invalid_response',
+				code: 'invalid_response',
+				message: t('Mcp_Diagnostics_InvalidResponse', 'Invalid server response'),
+			});
+		}
+
+		return parsed.data;
 	}
 
 	return {
