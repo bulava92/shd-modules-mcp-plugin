@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Mcp;
 
 use App\Models\Users\ShdUser;
-use App\Services\Auth\AuthentikLinkedIdentityService;
+use App\Services\Auth\VerifiedUserIdentityService;
 use App\Services\Integrations\GiteaService;
 use App\Services\Organizations\CurrentOrganizationResolver;
 use App\Services\Organizations\OrganizationExternalAppsSettingsService;
@@ -27,7 +27,7 @@ final class GiteaMcpUserConnectionService
 
     public function connectionSummary(ShdUser $user): array
     {
-        $identity = app(AuthentikLinkedIdentityService::class)->identityStatus($user);
+        $identity = app(VerifiedUserIdentityService::class)->identityStatus($user);
         $email = $identity['email'];
         $settings = $this->runtimeSettings($user);
         $serverUrl = trim((string) ($settings['server_url'] ?? ''));
@@ -126,7 +126,7 @@ final class GiteaMcpUserConnectionService
 
     public function connectAuthentik(ShdUser $user): void
     {
-        $email = app(AuthentikLinkedIdentityService::class)->verifiedEmail($user);
+        $email = app(VerifiedUserIdentityService::class)->verifiedEmail($user);
         if ($email === null) {
             throw new RuntimeException((string) tr('Profile_GiteaMcp_AuthentikIdentityRequired'));
         }

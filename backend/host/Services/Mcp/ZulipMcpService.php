@@ -6,7 +6,7 @@ namespace App\Services\Mcp;
 
 use App\Mcp\Catalog\McpBinaryAttachment;
 use App\Models\Users\ShdUser;
-use App\Services\Auth\AuthentikLinkedIdentityService;
+use App\Services\Auth\VerifiedUserIdentityService;
 use App\Services\Organizations\CurrentOrganizationResolver;
 use App\Services\Organizations\OrganizationExternalAppsSettingsService;
 use App\Services\Organizations\OrganizationScopedUserConnectionSettings;
@@ -32,7 +32,7 @@ final class ZulipMcpService
     public function connectionSummary(ShdUser $user): array
     {
         $connection = $this->storedConnection($user);
-        $authentikIdentity = app(AuthentikLinkedIdentityService::class)->identityStatus($user);
+        $authentikIdentity = app(VerifiedUserIdentityService::class)->identityStatus($user);
         $authentikEmail = $authentikIdentity['email'];
         $settings = $this->runtimeSettings($user);
         $serverUrl = trim((string) ($settings['server_url'] ?? ''));
@@ -69,7 +69,7 @@ final class ZulipMcpService
             return true;
         }
 
-        $email = app(AuthentikLinkedIdentityService::class)->verifiedEmail($user);
+        $email = app(VerifiedUserIdentityService::class)->verifiedEmail($user);
 
         return $email !== null && hash_equals($connection['email'], $email);
     }
@@ -91,7 +91,7 @@ final class ZulipMcpService
 
     public function connectWithAuthentik(ShdUser $user): void
     {
-        $email = app(AuthentikLinkedIdentityService::class)->verifiedEmail($user);
+        $email = app(VerifiedUserIdentityService::class)->verifiedEmail($user);
         if ($email === null) {
             throw new RuntimeException((string) tr('Profile_ZulipMcp_AuthentikUnavailable'));
         }
@@ -440,7 +440,7 @@ final class ZulipMcpService
             return;
         }
 
-        $email = app(AuthentikLinkedIdentityService::class)->verifiedEmail($user);
+        $email = app(VerifiedUserIdentityService::class)->verifiedEmail($user);
         if ($email === null || ! hash_equals($connection['email'], $email)) {
             throw new RuntimeException((string) tr('Profile_ZulipMcp_AuthentikUnavailable'));
         }
