@@ -8,7 +8,6 @@ use App\Mcp\Catalog\NativeCatalog;
 use App\Mcp\Catalog\NativeCatalogPrompt;
 use App\Mcp\Catalog\NativeCatalogResource;
 use App\Mcp\Catalog\NativeCatalogResourceTemplate;
-use App\Models\Api\McpAccessToken;
 use App\Models\Api\McpOauthToken;
 use App\Models\Organizations\Organization;
 use App\Models\Users\ShdUser;
@@ -119,6 +118,18 @@ class McpAccessController extends Controller
             ], $tokenError['status'] ?? 200)->header('Cache-Control', 'no-store');
         }
 
+        $organization = $this->requireOrganization($user, $request);
+        $page = max(1, min(1000000, (int) $request->query('oauth_page', 1)));
+        try {
+            $oauth = app(McpApiAccessBootstrapService::class)->oauthPage((int) $user->id, (int) $organization->getKey(), $page);
+        } catch (Throwable $exception) {
+            report($exception);
+            $oauth = ['oauth_page' => $page, 'oauth_error' => ['message' => tr('Common_ErrorLoading')]];
+        }
+        if (! $wantsHtml && $request->query('section') === 'oauth') {
+            return response()->json($oauth, isset($oauth['oauth_error']) ? 503 : 200)->header('Cache-Control', 'no-store');
+        }
+
         $canRunDiagnostics = $this->canAccess($user, 'auth-profile.transport.diagnostics', $request);
         $canManageTokens = $this->canAccess($user, 'mcp.manage', $request);
         $originalRequest = app()->bound('request') ? app('request') : $request;
@@ -175,7 +186,11 @@ class McpAccessController extends Controller
                 'create' => $canManageTokens,
                 'update' => $canManageTokens,
                 'revoke' => $canManageTokens,
+                'diagnostics' => $canRunDiagnostics,
             ],
+            ...$oauth,
+            'actor_id' => (int) $user->id,
+            'organization_id' => (int) $organization->getKey(),
             'endpoint' => $mcpPublicBase.'/mcp',
             'organization' => [
                 'name' => MailStyler::brandName(['user' => $user]),
@@ -235,7 +250,7 @@ class McpAccessController extends Controller
             'renameTemplate' => route('mcp.access.tokens.rename', ['token' => '__TOKEN__']),
             'diagnosticsUrl' => route('mcp.access.diagnostics'),
             'revokeTemplate' => route('mcp.access.tokens.revoke', ['token' => '__TOKEN__']),
-        ]);
+        ])->header('Cache-Control', 'no-store');
     }
 
     public function createToken(Request $request): JsonResponse
@@ -262,9 +277,12 @@ class McpAccessController extends Controller
         $result = is_array($resp['result'] ?? null) ? $resp['result'] : [];
         $item = $this->formatAccessTokenView(is_array($result['token'] ?? null) ? $result['token'] : []);
         $plain = is_string($result['plain_secret'] ?? null) ? $result['plain_secret'] : '';
-        $this->activity()->log('mcp_token.create', ['target_type' => 'user', 'target_id' => (string) $user->id, 'target_label' => (string) $user->username, 'meta' => ['source' => 'mcp_access', 'token_id' => $item['id'], 'token_name' => $name]]);
+        $replayed = ($result['replayed'] ?? false) === true;
+        if (! $replayed) {
+            $this->activity()->log('mcp_token.create', ['target_type' => 'user', 'target_id' => (string) $user->id, 'target_label' => (string) $user->username, 'meta' => ['source' => 'mcp_access', 'token_id' => $item['id'], 'token_name' => $name]]);
+        }
 
-        return response()->json(['success' => true, 'message' => tr('Mcp_Token_Created'), 'token' => $plain, 'item' => $item]);
+        return response()->json(['success' => true, 'message' => tr($replayed ? 'Mcp_TokenIssueUncertain' : 'Mcp_Token_Created'), 'replayed' => $replayed, 'token' => $replayed ? null : $plain, 'item' => $item])->header('Cache-Control', 'no-store');
     }
 
     public function revokeToken(Request $request, int|string $token): JsonResponse
@@ -279,33 +297,41 @@ class McpAccessController extends Controller
         $item = $this->formatAccessTokenView(is_array($resp['token'] ?? null) ? $resp['token'] : []);
         $this->activity()->log('mcp_token.revoke', ['target_type' => 'user', 'target_id' => (string) $user->id, 'target_label' => (string) $user->username, 'meta' => ['source' => 'mcp_access', 'token_id' => $item['id'], 'token_name' => (string) $item['name']]]);
 
-        return response()->json(['success' => true, 'message' => tr('Mcp_Token_Revoked'), 'item' => $item]);
+        return response()->json(['success' => true, 'message' => tr('Mcp_Token_Revoked'), 'item' => $item])->header('Cache-Control', 'no-store');
     }
 
     public function revokeOauthConnection(Request $request, string $connection): JsonResponse
     {
         $user = $this->userWithAccess($request, 'mcp.manage');
         $organization = $this->requireOrganization($user, $request);
-        $clientId = trim((string) $request->input('client_id', ''));
-        if ($clientId === '' && preg_match('/\A[a-f0-9]{64}\z/D', $connection) === 1 && McpOauthToken::tableAvailable()) {
-            $matched = McpOauthToken::query()
-                ->where('user_id', (int) $user->id)
-                ->get(['client_id', 'resource'])
-                ->first(static fn (McpOauthToken $tok): bool => hash_equals(
-                    $connection,
-                    McpOauthToken::connectionKey((string) $tok->client_id, (string) $tok->resource),
-                ));
-            $clientId = $matched ? trim((string) $matched->client_id) : '';
-        }
-        $clientId = $clientId !== '' ? $clientId : trim($connection);
-        abort_if($clientId === '', 404);
-
+        abort_unless(preg_match('/\A[a-f0-9]{64}\z/D', $connection) === 1, 404);
+        // Same SHA-256(client_id + NUL + resource) key as McpOauthToken::connectionKey.
+        // This is the system OAuth database; a display label is never an identifier.
+        $row = McpOauthToken::query()->where('user_id', (int) $user->getKey())
+            ->where('organization_id', (int) $organization->getKey())
+            ->whereRaw('SHA2(CONCAT(client_id, CHAR(0), resource), 256) = ?', [$connection])
+            ->first(['client_id', 'resource']);
+        abort_unless($row instanceof McpOauthToken, 404);
+        $clientId = (string) $row->client_id;
+        $resource = (string) $row->resource;
         try {
-            $resp = app(AccessTokenLifecycleAdapter::class)->revokeOauthConnection($user, $organization, $clientId, $request);
+            $resp = app(AccessTokenLifecycleAdapter::class)->revokeOauthConnection(
+                user: $user, organization: $organization, clientId: $clientId, resource: $resource, request: $request,
+            );
         } catch (RuntimeException $e) {
             return $this->accessErrorResponse($e);
         }
-        $revokedCount = (int) ($resp['revoked_tokens'] ?? 0);
+        if (($resp['client_id'] ?? null) !== $clientId || ($resp['resource'] ?? null) !== $resource
+            || ! is_int($resp['revoked_tokens'] ?? null) || $resp['revoked_tokens'] < 0
+            || ! is_int($resp['consumed_codes'] ?? null) || $resp['consumed_codes'] < 0) {
+            return $this->accessErrorResponse(new RuntimeException(tr('Mcp_Diagnostics_InvalidResponse'), 503));
+        }
+        $revokedCount = $resp['revoked_tokens'];
+        $counts = ['key' => $connection, 'revoked_tokens' => $revokedCount, 'consumed_codes' => $resp['consumed_codes']];
+        if ($revokedCount + $resp['consumed_codes'] === 0) {
+            return response()->json(['success' => false, 'message' => tr('Mcp_OAuthNoChange'), ...$counts], 409)
+                ->header('Cache-Control', 'no-store');
+        }
         $this->activity()->log('mcp_oauth_connection.revoke', [
             'target_type' => 'user',
             'target_id' => (string) $user->id,
@@ -313,7 +339,7 @@ class McpAccessController extends Controller
             'meta' => ['source' => 'profile', 'connection_key' => $connection, 'client_id' => $clientId, 'token_count' => $revokedCount],
         ]);
 
-        return response()->json(['success' => true, 'message' => tr('Profile_McpOauth_Revoked')]);
+        return response()->json(['success' => true, 'message' => tr('Profile_McpOauth_Revoked'), ...$counts])->header('Cache-Control', 'no-store');
     }
 
     public function renameToken(Request $request, int|string $token): JsonResponse
@@ -346,29 +372,30 @@ class McpAccessController extends Controller
             'meta' => ['source' => 'profile', 'token_id' => $item['id'], 'token_name' => $name],
         ]);
 
-        return response()->json(['success' => true, 'message' => tr('Mcp_Token_Updated'), 'item' => $item]);
+        return response()->json(['success' => true, 'message' => tr('Mcp_Token_Updated'), 'item' => $item])->header('Cache-Control', 'no-store');
     }
 
     public function diagnostics(Request $request, McpHttpController $mcpController): JsonResponse
     {
         $user = $this->userWithAccess($request, 'mcp.read');
         abort_unless($this->canAccess($user, 'auth-profile.transport.diagnostics', $request), 403);
-        $data = $request->validate(['action' => ['required', 'string'], 'token_id' => ['required', 'integer', 'min:1']]);
+        $data = $request->validate(['action' => ['required', 'string'], 'token_id' => ['required', 'string', 'max:64']]);
         abort_unless(in_array($data['action'], self::DIAGNOSTIC_ACTIONS, true), 422);
-        $token = $this->ownsActiveToken((int) $user->id, (int) $data['token_id']);
-        $currentOrganizationId = app(CurrentOrganizationResolver::class)->currentOrganizationId($user, $request);
-        abort_unless($token instanceof McpAccessToken
-            && $currentOrganizationId !== null
-            && $currentOrganizationId > 0
-            && (int) $token->organization_id === $currentOrganizationId, 403);
+        $organization = $this->requireOrganization($user, $request);
+        try {
+            $view = app(AccessTokenLifecycleAdapter::class)->tokenUsage($user, $organization, $data['token_id'], $request)['token'] ?? [];
+        } catch (RuntimeException $e) {
+            return $this->accessErrorResponse($e);
+        }
+        abort_unless(($view['token_id'] ?? null) === $data['token_id'] && ($view['token_type'] ?? null) === 'mcp'
+            && ($view['status'] ?? null) === 'active' && (int) ($view['organization_id'] ?? 0) === (int) $organization->getKey(), 403);
         $started = hrtime(true);
         $originalRequest = app('request');
         $diagnosticRequest = Request::createFrom($request);
         $diagnosticRequest->headers->remove('Authorization');
         $diagnosticRequest->headers->remove('X-Mcp-Token');
         $diagnosticRequest->setUserResolver(static fn (): ShdUser => $user);
-        abort_unless($mcpController->bindTokenOrganization($diagnosticRequest, $user, (int) $token->organization_id), 403);
-        $diagnosticRequest->attributes->set('mcp_token_prefix', (string) $token->token_prefix);
+        abort_unless($mcpController->bindTokenOrganization($diagnosticRequest, $user, (int) $organization->getKey()), 403);
         $diagnosticRequest->attributes->set('mcp_token_authenticated', true);
         $diagnosticRequest->attributes->set('mcp_transport_authenticated', true);
         $diagnosticRequest->attributes->set('mcp_module', '');
@@ -380,14 +407,14 @@ class McpAccessController extends Controller
 
             return response()->json([
                 'success' => true,
-                'status' => 'ok',
+                'status' => 'internal_catalog_ok',
                 'diagnostic_scope' => 'internal_catalog',
                 'checks_external_ingress' => false,
                 'checks_tool_invocation' => false,
                 'duration_ms' => $duration,
                 'summary' => $this->diagnosticSummary($data['action'], $result),
                 'error' => null,
-            ]);
+            ])->header('Cache-Control', 'no-store');
         } catch (Throwable $exception) {
             report($exception);
             $duration = (int) round((hrtime(true) - $started) / 1000000);
@@ -401,7 +428,7 @@ class McpAccessController extends Controller
                 'duration_ms' => $duration,
                 'summary' => [],
                 'error' => tr('Mcp_Diagnostics_InvalidResponse'),
-            ], 500);
+            ], 500)->header('Cache-Control', 'no-store');
         } finally {
             $diagnosticRequest->attributes->remove('mcp_read_cache_enabled');
             OrganizationModuleAccess::forgetCache();
@@ -440,13 +467,6 @@ class McpAccessController extends Controller
             null,
             ['transport' => 'web', 'request' => $request],
         );
-    }
-
-    private function ownsActiveToken(int $userId, int $tokenId): ?McpAccessToken
-    {
-        return McpAccessToken::tableAvailable()
-            ? McpAccessToken::query()->mcp()->where('user_id', $userId)->whereNull('revoked_at')->find($tokenId)
-            : null;
     }
 
     private function loadTokensForUser(int $userId, ?ShdUser $user = null, ?Request $request = null): array
@@ -496,10 +516,9 @@ class McpAccessController extends Controller
     private function formatAccessTokenView(array $view): array
     {
         $rawId = trim((string) ($view['token_id'] ?? ''));
-        $id = ctype_digit($rawId) ? (int) $rawId : $rawId;
 
         return [
-            'id' => $id,
+            'id' => $rawId,
             'token_id' => $rawId,
             'type' => (string) ($view['token_type'] ?? 'mcp'),
             'name' => (string) ($view['name'] ?? ''),

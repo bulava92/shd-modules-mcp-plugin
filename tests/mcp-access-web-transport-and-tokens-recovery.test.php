@@ -92,6 +92,7 @@ namespace App\Services\Organizations {
 
 namespace App\Services\Mcp {
     class McpApiAccessBootstrapService {
+        public function oauthPage(int $userId, int $organizationId, int $page): array { return ['oauth_connections' => [], 'oauth_page' => $page, 'oauth_has_more' => false]; }
         public function forMcpAccess(mixed $r, mixed $u, ?array $payload = null, ?array $catalogError = null): array {
             return ['initial' => $payload, 'catalog_error' => $catalogError];
         }

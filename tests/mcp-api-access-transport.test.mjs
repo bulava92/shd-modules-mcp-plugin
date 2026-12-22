@@ -158,7 +158,7 @@ test('store.createToken updates state when item and token are returned', async (
 	await store.createToken('new-token');
 	assert.equal(store.tokens.value[0].id, 11);
 	assert.equal(store.createdTokenSecret.value, 'shd_secret_value');
-	assert.equal(store.selectedDiagnosticTokenId.value, 11);
+	assert.equal(store.selectedDiagnosticTokenId.value, '11');
 	assert.equal(notifications.at(-1)?.type, 'success');
 });
 
@@ -234,7 +234,7 @@ test('store.confirmRevoke updates state on confirmed token and oauth revoke', as
 	const oauthSetup = createTestStore(async () => ({
 		ok: true,
 		status: 200,
-		text: async () => JSON.stringify({ success: true, message: 'Revoked' }),
+		text: async () => JSON.stringify({ success: true, key: 'gitea', revoked_tokens: 1, consumed_codes: 0, message: 'Revoked' }),
 	}));
 	oauthSetup.store.openRevokeDialog({ kind: 'oauth', id: 'gitea', name: 'Gitea' });
 	await oauthSetup.store.confirmRevoke();
@@ -309,4 +309,63 @@ test('store isolates token list errors, retains valid catalog, and retries only 
 	assert.deepEqual(store.capabilities.modules, ['tasks']);
 	assert.equal(store.error.value, null);
 	assert.equal(notifications.at(-1)?.type, 'error');
+});
+
+test('resource selection and generated bearer config use one live URL', async () => {
+	const { store } = createTestStore(async () => ({ok:true,status:200,text:async()=>JSON.stringify({ endpoint:'https://tenant.test/mcp', module_endpoints:{}, oauth_connections:[] })}));
+	store.endpoint.value='https://tenant.test/mcp';
+	store.moduleEndpoints.value={tasks:'https://tenant.test/tasks/mcp'};
+	store.selectEndpoint(store.endpointEntries.value.find(e=>e.key==='tasks'));
+	for (const config of store.clientConfigs.value) {
+		assert.ok(config.text.includes('/tasks/mcp'));
+		assert.ok(config.text.includes('Authorization'));
+		assert.ok(config.text.includes('Bearer <MCP_TOKEN>'));
+		assert.ok(!config.text.includes('X-System-Data-Token'));
+	}
+	await store.refreshAccess();
+	assert.equal(store.selectedEndpointKey.value,'');
+	assert.ok(store.clientConfigs.value.every(c=>!c.text.includes('/tasks/mcp')));
+	assert.deepEqual(store.oauthConnections.value,[]);
+});
+
+test('latest refresh alone owns permissions/catalog/loading and failed refresh disables mutations', async () => {
+	const pending = [];
+	const store=createMcpApiAccessStore({permissions:{mcp_read:true,mcp_manage:true},urls:{access:'/mcp'}},{api:{fetchAccess:()=>new Promise((resolve,reject)=>pending.push({resolve,reject}))},notify:()=>{}});
+	const old=store.refreshAccess(),cur=store.refreshAccess();
+	pending[0].resolve({endpoint:'old'}); await old;
+	assert.equal(store.loading.value,true);assert.equal(store.endpoint.value,'');
+	pending[1].resolve({endpoint:'new',permissions:{manage:true}});await cur;
+	assert.equal(store.endpoint.value,'new');
+	const fail=store.refreshAccess(); pending[2].reject(Object.assign(new Error('unavailable'),{status:503})); await fail;
+	assert.equal(store.endpoint.value,'new'); assert.equal(store.permissions.create,false); assert.equal(store.error.value.status,503);
+});
+
+test('opaque diagnostic token ids remain strings and local-only status cannot become live success', async () => {
+	const seen=[]; const store=createMcpApiAccessStore({permissions:{mcp_read:true,diagnostics:true},urls:{diagnostics:'/diag'},initial:{permissions:{diagnostics:true},diagnostics:['ping'],tokens:[{id:'tok_mcp_8',name:'a',status:'active'},{id:'tok_mcp_9',name:'b',status:'active'}]}},{api:{runDiagnostic:async (_u,args)=>{seen.push(args.tokenId);return{status:'internal_catalog_ok',diagnostic_scope:'internal_catalog',checks_external_ingress:false,checks_tool_invocation:false};}},notify:()=>{}});
+	store.selectDiagnosticToken('tok_mcp_9');assert.equal(store.selectedDiagnosticToken.value.name,'b');
+	await store.runDiagnostic('ping');assert.deepEqual(seen,['tok_mcp_9']);assert.equal(store.diagnosticResults.value[0].status,'internal_catalog_ok');
+});
+
+test('ambiguous issue reconciles list and retries the same key without re-exposing a secret', async () => {
+	const keys=[];let list=0;
+	const item={id:'tok_mcp_9',name:'alpha',status:'active'};
+	const store=createMcpApiAccessStore({permissions:{mcp_read:true,mcp_manage:true},urls:{token_create:'/create',access:'/access'}},{api:{
+		createToken:async (_url,_name,key)=>{keys.push(key);if(keys.length===1)throw Object.assign(new Error('timeout'),{kind:'timeout'});return{item,replayed:true};},
+		fetchTokens:async()=>{list++;return{tokens:[item]};}
+	},notify:()=>{}});
+	await assert.rejects(()=>store.createToken('alpha'));
+	await store.createToken('alpha');assert.equal(keys[0],keys[1]);assert.ok(keys[0]);assert.equal(list,1);assert.equal(store.tokens.value.length,1);assert.equal(store.createdTokenSecret.value,null);
+});
+
+test('leave discards late one-time issuance across shell context changes', async () => {
+	let finish;
+	const store=createMcpApiAccessStore({permissions:{mcp_read:true,mcp_manage:true},urls:{token_create:'/create'}},{api:{createToken:()=>new Promise(r=>{finish=r;})},notify:()=>{}});
+	const issued=store.createToken('alpha');store.dispose();finish({item:{id:'tok_mcp_9',status:'active'},token:'fixture-once'});await issued;
+	assert.equal(store.createdTokenSecret.value,null);assert.equal(store.tokens.value.length,0);
+});
+
+test('lost authorization clears previous scope including connection metadata', async () => {
+	const store=createMcpApiAccessStore({permissions:{mcp_read:true,mcp_manage:true},initial:{endpoint:'https://one.test/mcp',oauth_connections:[{key:'fixture'}],tokens:[{id:'tok_mcp_9'}],capabilities:{modules:['tasks']}}},{api:{fetchAccess:()=>Promise.reject(Object.assign(new Error('forbidden'),{status:403}))},notify:()=>{}});
+	await store.refreshAccess();
+	assert.equal(store.permissions.mcp_read,false);assert.deepEqual(store.oauthConnections.value,[]);assert.deepEqual(store.tokens.value,[]);assert.deepEqual(store.clientConfigs.value,[]);
 });

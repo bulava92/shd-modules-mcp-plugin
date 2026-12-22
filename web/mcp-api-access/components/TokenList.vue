@@ -150,14 +150,14 @@
 			</div>
 
 			<div
-				v-else-if="store.error.value && !store.hasLoaded.value && store.oauthConnections.value.length === 0"
+				v-else-if="store.oauthError.value || (store.error.value && !store.hasLoaded.value && store.oauthConnections.value.length === 0)"
 				class="shd-notice shd-notice--error shd-notice--between mcp-api-surface__alert mcp-api-surface__alert--danger"
 				role="alert"
 			>
 				<div class="mcp-api-surface__alert-copy">
-					<strong>{{ store.error.value.message || store.t('Common_ErrorLoading') }}</strong>
+					<strong>{{ store.oauthError.value?.message || store.error.value?.message || store.t('Common_ErrorLoading') }}</strong>
 				</div>
-				<button type="button" class="pb-btn" :disabled="store.loading.value" @click="store.refreshAccess()">
+				<button type="button" class="pb-btn" :disabled="store.loading.value" @click="store.loadOauthPage(store.oauthPage.value)">
 					{{ store.t('Common_Retry') }}
 				</button>
 			</div>
@@ -207,6 +207,10 @@
 			</div>
 
 			<p v-else class="shd-empty-state shd-empty-state--widget">{{ store.t('McpSurface_NoOAuthConnections') }}</p>
+			<nav v-if="store.oauthPage.value > 1 || store.oauthHasMore.value">
+				<button type="button" class="pb-btn" :disabled="store.oauthBusy.value || store.loading.value || store.oauthPage.value <= 1" @click="store.loadOauthPage(store.oauthPage.value - 1)">{{ store.t('Common_Back') }}</button>
+				<button type="button" class="pb-btn" :disabled="store.oauthBusy.value || store.loading.value || !store.oauthHasMore.value" @click="store.loadOauthPage(store.oauthPage.value + 1)">{{ store.t('Common_Next') }}</button>
+			</nav>
 		</ProfileCard>
 
 		<ShdDialog
@@ -310,7 +314,7 @@ function focusRenameInput() {
 }
 
 function isSelectedForDiag(tokenId) {
-	return Number(props.store.selectedDiagnosticTokenId.value) === Number(tokenId);
+	return String(props.store.selectedDiagnosticTokenId.value) === String(tokenId);
 }
 
 function startRename(token) {
