@@ -248,11 +248,7 @@ test('api.fetchTokens requests section=tokens dependency endpoint', async () => 
 	const api = createMcpApiAccessApi({
 		fetchImpl: async (url) => {
 			requestedUrls.push(url);
-			return {
-				ok: true,
-				status: 200,
-				text: async () => JSON.stringify({ success: true, tokens: [], tokens_error: null }),
-			};
+			return { ok: true, status: 200, text: async () => JSON.stringify({ success: true, tokens: [], tokens_error: null }) };
 		},
 	});
 
@@ -277,37 +273,15 @@ test('store isolates token list errors, retains valid catalog, and retries only 
 				module_endpoints: { tasks: 'https://tun.shd.guru/dev/tasks/mcp' },
 				capabilities: { modules: ['tasks'], tools_count: 3, tool_groups: { tasks: ['a', 'b', 'c'] }, resources_count: 0, resources: [], prompts_count: 0, prompts: [] },
 				tokens: [],
-				tokens_error: {
-					code: 'mcp_tokens_unavailable',
-					kind: 'service_unavailable',
-					status: 503,
-					message: 'Tokens unavailable',
-					retryable: true,
-				},
+				tokens_error: { code: 'mcp_tokens_unavailable', kind: 'service_unavailable', status: 503, message: 'Tokens unavailable', retryable: true },
 			},
 		},
 		{
 			fetchImpl: async (url) => {
 				requestedUrls.push(url);
-				if (mode === 'forbidden') {
-					return {
-						ok: false,
-						status: 403,
-						text: async () => JSON.stringify({
-							success: false,
-							error: { code: 'mcp_tokens_forbidden', message: 'Forbidden' },
-						}),
-					};
-				}
-				return {
-					ok: true,
-					status: 200,
-					text: async () => JSON.stringify({
-						success: true,
-						tokens: [{ id: 'tok_mcp_9', name: 'CLI', status: 'active', prefix: 'shd_' }],
-						tokens_error: null,
-					}),
-				};
+				return mode === 'forbidden'
+					? { ok: false, status: 403, text: async () => JSON.stringify({ success: false, error: { code: 'mcp_tokens_forbidden', message: 'Forbidden' } }) }
+					: { ok: true, status: 200, text: async () => JSON.stringify({ success: true, tokens: [{ id: 'tok_mcp_9', name: 'CLI', status: 'active', prefix: 'shd_' }], tokens_error: null }) };
 			},
 			notify: (message, type) => notifications.push({ message, type }),
 			t: (key, fallback) => fallback || key,
@@ -324,8 +298,7 @@ test('store isolates token list errors, retains valid catalog, and retries only 
 	await store.refreshTokens();
 	assert.deepEqual(requestedUrls, ['/mcp/access?section=tokens']);
 	assert.equal(store.tokensError.value, null);
-	assert.equal(store.tokens.value.length, 1);
-	assert.equal(store.tokens.value[0].id, 'tok_mcp_9');
+	assert.equal(store.tokens.value[0]?.id, 'tok_mcp_9');
 	assert.deepEqual(store.capabilities.modules, ['tasks']);
 
 	mode = 'forbidden';

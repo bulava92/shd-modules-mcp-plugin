@@ -266,11 +266,7 @@ export function createMcpApiAccessApi(options = {}) {
 		},
 
 		fetchTokens(url, opts = {}) {
-			if (!url || typeof url !== 'string') {
-				return requestJson(url, { method: 'GET', signal: opts.signal });
-			}
-			const separator = url.includes('?') ? '&' : '?';
-			return requestJson(`${url}${separator}section=tokens`, { method: 'GET', signal: opts.signal });
+			return requestJson(`${url}${String(url).includes('?') ? '&' : '?'}section=tokens`, { method: 'GET', signal: opts.signal });
 		},
 
 		createToken(url, name) {

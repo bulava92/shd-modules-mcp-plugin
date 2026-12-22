@@ -109,21 +109,14 @@ class McpAccessController extends Controller
         $wantsHtml = $this->wantsHtmlSurface($request);
 
         if (! $wantsHtml && strtolower(trim((string) $request->query('section', ''))) === 'tokens') {
-            $tokenState = $this->loadTokensForUser((int) $user->id, $user, $request);
-            if ($tokenState['error'] !== null) {
-                return response()->json([
-                    'success' => false,
-                    'tokens' => [],
-                    'tokens_error' => $tokenState['error'],
-                    'error' => $tokenState['error'],
-                ], (int) $tokenState['error']['status'])->header('Cache-Control', 'no-store');
-            }
+            ['tokens' => $tokens, 'error' => $tokenError] = $this->loadTokensForUser((int) $user->id, $user, $request);
 
             return response()->json([
-                'success' => true,
-                'tokens' => $tokenState['tokens'],
-                'tokens_error' => null,
-            ])->header('Cache-Control', 'no-store');
+                'success' => $tokenError === null,
+                'tokens' => $tokens,
+                'tokens_error' => $tokenError,
+                ...($tokenError !== null ? ['error' => $tokenError] : []),
+            ], $tokenError['status'] ?? 200)->header('Cache-Control', 'no-store');
         }
 
         $canRunDiagnostics = $this->canAccess($user, 'auth-profile.transport.diagnostics', $request);
@@ -456,66 +449,33 @@ class McpAccessController extends Controller
             : null;
     }
 
-    /**
-     * @return array{
-     *     tokens: list<array<string, mixed>>,
-     *     error: array{code: string, kind: string, status: int, message: string, retryable: bool}|null
-     * }
-     */
     private function loadTokensForUser(int $userId, ?ShdUser $user = null, ?Request $request = null): array
     {
         try {
-            return [
-                'tokens' => $this->tokensForUser($userId, $user, $request),
-                'error' => null,
-            ];
+            return ['tokens' => $this->tokensForUser($userId, $user, $request), 'error' => null];
         } catch (Throwable $exception) {
             report($exception);
+            $status = $exception instanceof HttpExceptionInterface ? $exception->getStatusCode() : (int) $exception->getCode();
+            $error = match (true) {
+                $status === 403 || str_contains($exception->getMessage(), 'token_operation_forbidden') => [
+                    'code' => 'mcp_tokens_forbidden', 'kind' => 'forbidden', 'status' => 403,
+                    'message' => (string) tr('Common_AccessDenied'), 'retryable' => false,
+                ],
+                $status === 401 => [
+                    'code' => 'mcp_tokens_unauthorized', 'kind' => 'unauthorized', 'status' => 401,
+                    'message' => (string) tr('Common_AccessDenied'), 'retryable' => false,
+                ],
+                default => [
+                    'code' => 'mcp_tokens_unavailable',
+                    'kind' => $status === 429 ? 'rate_limited' : 'service_unavailable',
+                    'status' => in_array($status, [429, 503, 504], true) ? $status : 503,
+                    'message' => (string) tr('Common_ErrorLoading'),
+                    'retryable' => true,
+                ],
+            };
 
-            return [
-                'tokens' => [],
-                'error' => $this->classifyTokenListError($exception),
-            ];
+            return ['tokens' => [], 'error' => $error];
         }
-    }
-
-    /** @return array{code: string, kind: string, status: int, message: string, retryable: bool} */
-    private function classifyTokenListError(Throwable $exception): array
-    {
-        $status = $exception instanceof HttpExceptionInterface
-            ? $exception->getStatusCode()
-            : (int) $exception->getCode();
-        $message = $exception->getMessage();
-
-        if ($status === 403 || str_contains($message, 'token_operation_forbidden')) {
-            return [
-                'code' => 'mcp_tokens_forbidden',
-                'kind' => 'forbidden',
-                'status' => 403,
-                'message' => (string) tr('Common_AccessDenied'),
-                'retryable' => false,
-            ];
-        }
-
-        if ($status === 401) {
-            return [
-                'code' => 'mcp_tokens_unauthorized',
-                'kind' => 'unauthorized',
-                'status' => 401,
-                'message' => (string) tr('Common_AccessDenied'),
-                'retryable' => false,
-            ];
-        }
-
-        $httpStatus = in_array($status, [429, 503, 504], true) ? $status : 503;
-
-        return [
-            'code' => 'mcp_tokens_unavailable',
-            'kind' => $httpStatus === 429 ? 'rate_limited' : 'service_unavailable',
-            'status' => $httpStatus,
-            'message' => (string) tr('Common_ErrorLoading'),
-            'retryable' => true,
-        ];
     }
 
     private function tokensForUser(int $userId, ?ShdUser $user = null, ?Request $request = null): array

@@ -22,39 +22,26 @@ use App\Services\Organizations\OrganizationModuleAccess;
 use App\Services\Proposals\ProposalAccessService;
 use App\Services\Scheduling\SchedulingAccessService;
 use App\Services\Services\ServicesAccessService;
-use Illuminate\Http\Request;
 
 trait McpHttpAccessAuthorization
 {
-    private function mcpAccessTransport(?Request $request = null): string
+    private function mcpAccessTransport(): string
     {
-        $activeRequest = $request ?? request();
-        if ($activeRequest instanceof Request
-            && $activeRequest->attributes->get('mcp_web_catalog_context') === true
-            && $activeRequest->attributes->get('mcp_transport_authenticated') !== true
-            && $activeRequest->attributes->get('mcp_token_authenticated') !== true
-            && $activeRequest->attributes->get('mcp_access_exec_verified') !== true) {
-            return 'web';
-        }
+        $attrs = request()->attributes;
 
-        return 'mcp';
+        return $attrs->get('mcp_web_catalog_context') === true
+            && $attrs->get('mcp_transport_authenticated') !== true
+            && $attrs->get('mcp_token_authenticated') !== true
+            && $attrs->get('mcp_access_exec_verified') !== true
+            ? 'web'
+            : 'mcp';
     }
 
-    /**
-     * @param  array<string, mixed>  $extra
-     * @return array<string, mixed>
-     */
-    private function mcpAccessContext(array $extra = [], ?Request $request = null): array
+    private function mcpAccessContext(array $extra = []): array
     {
-        $activeRequest = $request ?? request();
-        $transport = $this->mcpAccessTransport($activeRequest);
+        $transport = $this->mcpAccessTransport();
 
-        return [
-            ...$extra,
-            'transport' => $transport,
-            'request' => $activeRequest,
-            'transport_authenticated' => $transport === 'mcp',
-        ];
+        return [...$extra, 'transport' => $transport, 'request' => request(), 'transport_authenticated' => $transport === 'mcp'];
     }
 
     private function userCanReadMcp(
@@ -120,8 +107,7 @@ trait McpHttpAccessAuthorization
             return true;
         }
 
-        $transport = $this->mcpAccessTransport();
-        if ($transport === 'web' && ! $panelModuleRequest) {
+        if (! $panelModuleRequest && $this->mcpAccessTransport() === 'web') {
             $mcpOrganization = $organizationId > 0
                 ? app(CurrentOrganizationResolver::class)->organizationById($organizationId)
                 : app(CurrentOrganizationResolver::class)->currentOrganization($user, request());
@@ -256,10 +242,7 @@ trait McpHttpAccessAuthorization
                     $user,
                     $operation,
                     null,
-                    $this->mcpAccessContext([
-                        'organization' => $organization,
-                        'scope_probe' => $scopeProbe,
-                    ]),
+                    $this->mcpAccessContext(['organization' => $organization, 'scope_probe' => $scopeProbe]),
                 )) {
                     return true;
                 }
@@ -271,10 +254,7 @@ trait McpHttpAccessAuthorization
                         $user,
                         $operation,
                         $candidate,
-                        $this->mcpAccessContext([
-                            'organization' => $candidate,
-                            'scope_probe' => $scopeProbe,
-                        ]),
+                        $this->mcpAccessContext(['organization' => $candidate, 'scope_probe' => $scopeProbe]),
                     )) {
                         return true;
                     }

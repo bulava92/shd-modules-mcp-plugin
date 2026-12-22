@@ -248,10 +248,7 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 			oauthMeta.protected_resource_metadata = String(payload.oauth.protected_resource_metadata || '');
 		}
 
-		tokens.value = Array.isArray(payload.tokens) ? payload.tokens.map((item) => ({ ...item })) : [];
-		tokensError.value = payload.tokens_error && typeof payload.tokens_error === 'object'
-			? normalizeTokenErrorState(payload.tokens_error)
-			: null;
+		applyTokensPayload(payload);
 
 		if (payload.capabilities && typeof payload.capabilities === 'object') {
 			capabilities.modules = Array.isArray(payload.capabilities.modules) ? [...payload.capabilities.modules] : [];
@@ -277,15 +274,6 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 			permissions.diagnostics = permissions.diagnostics || allowlistedDiagnostics.value.length > 0;
 		}
 		hasLoaded.value = true;
-
-		if (selectedDiagnosticTokenId.value !== null) {
-			const stillActive = tokens.value.some(
-				(item) => Number(item.id) === Number(selectedDiagnosticTokenId.value) && item.status === 'active'
-			);
-			if (!stillActive) {
-				selectedDiagnosticTokenId.value = null;
-			}
-		}
 	}
 
 	if (initialBootstrap?.initial) {
@@ -523,30 +511,31 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 
 	function normalizeTokenErrorState(err) {
 		const normalized = normalizeErrorState(err);
-		const retryable = typeof err?.retryable === 'boolean'
-			? err.retryable
-			: (normalized.kind !== 'forbidden' && normalized.kind !== 'unauthorized');
 		return {
 			...normalized,
-			retryable,
+			retryable: typeof err?.retryable === 'boolean'
+				? err.retryable
+				: (normalized.kind !== 'forbidden' && normalized.kind !== 'unauthorized'),
 		};
+	}
+
+	function applyTokensPayload(payload) {
+		tokens.value = Array.isArray(payload?.tokens) ? payload.tokens.map((item) => ({ ...item })) : [];
+		tokensError.value = payload?.tokens_error && typeof payload.tokens_error === 'object'
+			? normalizeTokenErrorState(payload.tokens_error)
+			: null;
+		if (selectedDiagnosticTokenId.value !== null && !tokens.value.some((item) => String(item.id) === String(selectedDiagnosticTokenId.value) && item.status === 'active')) {
+			selectedDiagnosticTokenId.value = null;
+		}
 	}
 
 	async function refreshTokens() {
 		if (mode.value !== 'mcp-access') return null;
 		if (!permissions.mcp_read) {
-			tokensError.value = normalizeTokenErrorState({
-				status: 403,
-				kind: 'forbidden',
-				code: 'mcp_tokens_forbidden',
-				message: t('Common_AccessDenied', 'Forbidden'),
-				retryable: false,
-			});
+			tokensError.value = normalizeTokenErrorState({ status: 403, kind: 'forbidden', code: 'mcp_tokens_forbidden', message: t('Common_AccessDenied', 'Forbidden'), retryable: false });
 			return null;
 		}
-		if (activeTokensRefreshController) {
-			activeTokensRefreshController.abort();
-		}
+		activeTokensRefreshController?.abort();
 		const controller = new AbortController();
 		activeTokensRefreshController = controller;
 		tokensLoading.value = true;
@@ -554,18 +543,7 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 		try {
 			const data = await api.fetchTokens(urls.access, { signal: controller.signal });
 			if (activeTokensRefreshController !== controller) return null;
-			tokens.value = Array.isArray(data?.tokens) ? data.tokens.map((item) => ({ ...item })) : [];
-			tokensError.value = data?.tokens_error && typeof data.tokens_error === 'object'
-				? normalizeTokenErrorState(data.tokens_error)
-				: null;
-			if (selectedDiagnosticTokenId.value !== null) {
-				const stillActive = tokens.value.some(
-					(item) => String(item.id) === String(selectedDiagnosticTokenId.value) && item.status === 'active'
-				);
-				if (!stillActive) {
-					selectedDiagnosticTokenId.value = null;
-				}
-			}
+			applyTokensPayload(data);
 			return data;
 		} catch (err) {
 			if (err?.aborted || activeTokensRefreshController !== controller) return null;
@@ -901,10 +879,8 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 			activeRefreshController.abort();
 			activeRefreshController = null;
 		}
-		if (activeTokensRefreshController) {
-			activeTokensRefreshController.abort();
-			activeTokensRefreshController = null;
-		}
+		activeTokensRefreshController?.abort();
+		activeTokensRefreshController = null;
 	}
 
 	return {
