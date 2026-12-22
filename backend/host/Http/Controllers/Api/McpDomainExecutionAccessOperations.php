@@ -216,20 +216,20 @@ trait McpDomainExecutionAccessOperations
     }
 
     /** @return array{status:int,body:string}|null */
-    private function mcpGrafanaOperationError(array $payload, string $module): ?array
+    private function mcpDashboardsOperationError(array $payload, string $module): ?array
     {
         if ($this->payloadMethod($payload) !== 'tools/call') {
             return null;
         }
 
         $tool = trim((string) ($payload['params']['name'] ?? ''));
-        $operation = app(\App\Services\Grafana\GrafanaMcpToolPolicy::class)->operationFor($tool);
-        if ($module !== 'grafana' && ! str_starts_with($tool, 'shd_grafana_') && $operation === null) {
+        $operation = app(\App\Services\Dashboards\DashboardsMcpToolPolicy::class)->operationFor($tool);
+        if ($module !== 'dashboards' && ! str_starts_with($tool, 'shd_dashboards_') && $operation === null) {
             return null;
         }
 
         if ($operation === null) {
-            return $this->jsonRpcError($payload, -32003, (string) tr('Mcp_Grafana_OperationNotRegistered'), 403);
+            return $this->jsonRpcError($payload, -32003, (string) tr('Mcp_Dashboards_OperationNotRegistered'), 403);
         }
 
         $user = $this->validatedMcpUser;
@@ -238,7 +238,7 @@ trait McpDomainExecutionAccessOperations
         }
 
         if (! $this->mcpCanonicalOperationAllowed($user, $operation, null, true)) {
-            return $this->jsonRpcError($payload, -32003, (string) tr('Mcp_Grafana_AccessDenied'), 403);
+            return $this->jsonRpcError($payload, -32003, (string) tr('Mcp_Dashboards_AccessDenied'), 403);
         }
 
         return null;
@@ -975,7 +975,7 @@ trait McpDomainExecutionAccessOperations
     private function userCanReadMcpFeature(ShdUser $user, string $feature, string $access = 'read', mixed $subject = null): bool
     {
         $access = $access === 'edit' ? 'edit' : 'read';
-        if (! in_array($feature, ['alice', 'stations', 'homekit', 'voice_agent', 'grafana'], true)) {
+        if (! in_array($feature, ['alice', 'stations', 'homekit', 'voice_agent', 'dashboards'], true)) {
             return false;
         }
         $operation = match ($feature) {
@@ -983,7 +983,7 @@ trait McpDomainExecutionAccessOperations
             'stations' => 'stations.'.($access === 'edit' ? 'manage' : 'read'),
             'homekit' => 'homekit.'.($access === 'edit' ? 'manage' : 'read'),
             'voice_agent' => 'voice-agent.'.($access === 'edit' ? 'manage' : 'read'),
-            'grafana' => 'grafana.'.($access === 'edit' ? 'manage' : 'read'),
+            'dashboards' => 'dashboards.'.($access === 'edit' ? 'manage' : 'read'),
             default => null,
         };
         if ($operation === null) {
@@ -1059,13 +1059,13 @@ trait McpDomainExecutionAccessOperations
                 return 'read';
             }
         }
-        $grafanaPolicy = app(\App\Services\Grafana\GrafanaMcpToolPolicy::class);
-        if ($grafanaPolicy->isProjectScoped($tool)) {
-            $grafanaOperation = $grafanaPolicy->operationFor($tool);
-            if ($grafanaOperation === 'grafana.read') {
+        $dashboardsPolicy = app(\App\Services\Dashboards\DashboardsMcpToolPolicy::class);
+        if ($dashboardsPolicy->isProjectScoped($tool)) {
+            $dashboardsOperation = $dashboardsPolicy->operationFor($tool);
+            if ($dashboardsOperation === 'dashboards.read') {
                 return 'read';
             }
-            if ($grafanaOperation === 'grafana.manage') {
+            if ($dashboardsOperation === 'dashboards.manage') {
                 return 'edit';
             }
         }
@@ -1139,7 +1139,7 @@ trait McpDomainExecutionAccessOperations
             'shd_start_voice_agent_runner',
             'shd_stop_voice_agent_runner',
             'shd_restart_voice_agent_runner',
-            'shd_restart_grafana_wb_telemetry',
+            'shd_restart_dashboards_wb_telemetry',
             'shd_save_alice_selected_devices',
             'shd_agents_update_alice_runtime_settings',
             'shd_save_voice_agent_config',
@@ -1148,9 +1148,9 @@ trait McpDomainExecutionAccessOperations
             'shd_save_homekit_selected_devices',
             'shd_sync_homekit',
             'shd_restart_homekit',
-            'shd_update_grafana_settings',
-            'shd_grafana_project_dashboards_create',
-            'shd_grafana_project_dashboards_delete',
+            'shd_update_dashboards_settings',
+            'shd_dashboards_project_dashboards_create',
+            'shd_dashboards_project_dashboards_delete',
         ], true)) {
             return 'edit';
         }

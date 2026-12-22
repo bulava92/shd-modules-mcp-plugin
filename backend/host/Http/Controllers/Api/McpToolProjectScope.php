@@ -72,7 +72,7 @@ trait McpToolProjectScope
                 'target_project_ids',
                 'linked_project_ids',
             ]);
-        $grafanaProjectTool = app(\App\Services\Grafana\GrafanaMcpToolPolicy::class)->isProjectScoped($tool);
+        $dashboardsProjectTool = app(\App\Services\Dashboards\DashboardsMcpToolPolicy::class)->isProjectScoped($tool);
         $scopeModules = [];
         $projectReferenceModule = '';
         // These commissioning workflow routes use the Tasks project identifier,
@@ -140,7 +140,7 @@ trait McpToolProjectScope
             'shd_update_controller_expert_settings',
         ], true) || str_contains($tool, 'wb_rule') || str_contains($tool, 'loxone') || str_contains($tool, 'stations') || str_contains($tool, 'alice_wb_') || str_contains($tool, 'alice_notify');
         $integrationModule = $sourceTool
-            || str_contains($tool, 'grafana')
+            || str_contains($tool, 'dashboards')
             || str_contains($tool, 'voice_agent')
             || str_contains($tool, 'homekit')
             || str_contains($tool, 'alice');
@@ -155,7 +155,7 @@ trait McpToolProjectScope
             }
         }
         $feature = match (true) {
-            str_contains($tool, 'grafana') => 'grafana',
+            str_contains($tool, 'dashboards') => 'dashboards',
             str_contains($tool, 'voice_agent') => 'voice_agent',
             str_contains($tool, 'homekit') => 'homekit',
             str_contains($tool, 'alice') => 'alice',
@@ -170,10 +170,10 @@ trait McpToolProjectScope
             };
         }
         $globalScopeTool = in_array($tool, ['shd_get_audit_history', 'shd_mcp_health_check', 'shd_search', 'shd_search_universal'], true);
-        if (! $sourceTool && ! $hasProjectArgument && $projectIds === [] && $scopeModules === [] && ($project === '' || $controller === '') && ! $globalScopeTool && ! $entityScopePresent && ! $grafanaProjectTool) {
+        if (! $sourceTool && ! $hasProjectArgument && $projectIds === [] && $scopeModules === [] && ($project === '' || $controller === '') && ! $globalScopeTool && ! $entityScopePresent && ! $dashboardsProjectTool) {
             return null;
         }
-        if ($project === '' && ! $sourceTool && ! $hasProjectArgument && $projectIds === [] && $scopeModules === [] && ! $globalScopeTool && ! $entityScopePresent && ! $grafanaProjectTool) {
+        if ($project === '' && ! $sourceTool && ! $hasProjectArgument && $projectIds === [] && $scopeModules === [] && ! $globalScopeTool && ! $entityScopePresent && ! $dashboardsProjectTool) {
             return null;
         }
         if (($hasProjectArgument || $projectIds !== []) && $controllerModule === '' && ! $globalScopeTool) {
@@ -190,7 +190,7 @@ trait McpToolProjectScope
         if ($tool === 'shd_search') {
             $scopeModules = [...$scopeModules, ...$this->mcpSearchModules($arguments)];
         }
-        $projectRequired = $sourceTool || $hasProjectArgument || $projectIds !== [] || $controller !== '' || $grafanaProjectTool;
+        $projectRequired = $sourceTool || $hasProjectArgument || $projectIds !== [] || $controller !== '' || $dashboardsProjectTool;
 
         return [
             'project' => $project,

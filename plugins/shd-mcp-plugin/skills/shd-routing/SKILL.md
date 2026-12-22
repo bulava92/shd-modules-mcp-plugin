@@ -87,8 +87,8 @@ resource never authorizes a write.
   `shd-auth-profile` workflow.
 - Inventory, stock, assets, procurement or stocktakes: use Inventory tools and the `shd-inventory` workflow.
 - Agents, controllers, diagnostics, tunnels or network access: use Agents tools and the shd-agents-operations workflow.
-- Grafana dashboards, data sources, queries, alerts or incidents: use project-scoped
-  Grafana tools and shd-grafana; do not bypass the project filter with raw API calls.
+- Dashboards dashboards, data sources, queries, alerts or incidents: use project-scoped
+  Dashboards tools and shd-dashboards; do not bypass the project filter with raw API calls.
 - SHD users, organizations, module settings or access policy: use admin tools and
   shd-admin-operations only for the explicitly requested target.
 - Controller devices, current states, presence/history or sensor statistics: use the controller-integrations source tools; in a UI-capable host call the matching controller render tool after the data tool and before the final response (`shd_render_controller_devices_widget`, `shd_render_controller_live_state_widget`, `shd_render_controller_history_widget` or `shd_render_controller_statistics_widget`). For one statistics series, render the final result once; for several explicitly requested series, collect them into one `data.series` collection and render one summary widget, not one widget per retry, metric field or inventory match.

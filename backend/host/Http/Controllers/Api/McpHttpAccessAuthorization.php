@@ -313,8 +313,8 @@ trait McpHttpAccessAuthorization
             ['homekit', 'edit'] => 'homekit.manage',
             ['home-app', 'read'] => 'home-app.read',
             ['home-app', 'edit'] => 'home-app.manage',
-            ['grafana', 'read'] => 'grafana.read',
-            ['grafana', 'edit'] => 'grafana.manage',
+            ['dashboards', 'read'] => 'dashboards.read',
+            ['dashboards', 'edit'] => 'dashboards.manage',
             ['voice-agent', 'read'] => 'voice-agent.read',
             ['voice-agent', 'edit'] => 'voice-agent.manage',
             ['gitea', 'read'] => 'gitea.read',
@@ -357,7 +357,7 @@ trait McpHttpAccessAuthorization
 
     private function mcpGenericProjectSubject(string $module, array $scope): mixed
     {
-        if (! in_array($module, ['agents', 'controller-integrations', 'alice', 'stations', 'homekit', 'home-app', 'grafana', 'voice-agent', 'scheme-editor-v2', 'logical-schemes', 'panel-visualization', 'projects-core', 'project-client-cabinet'], true)) {
+        if (! in_array($module, ['agents', 'controller-integrations', 'alice', 'stations', 'homekit', 'home-app', 'dashboards', 'voice-agent', 'scheme-editor-v2', 'logical-schemes', 'panel-visualization', 'projects-core', 'project-client-cabinet'], true)) {
             return null;
         }
 
@@ -816,7 +816,7 @@ trait McpHttpAccessAuthorization
             },
             'alice' => 'integrations.alice',
             'stations' => 'integrations.stations',
-            'grafana' => 'integrations.grafana',
+            'dashboards' => 'integrations.dashboards',
             'homekit' => 'integrations.homekit',
             'home-app' => 'integrations.home_app',
             'voice-agent' => 'integrations.voice_agent',
@@ -825,7 +825,7 @@ trait McpHttpAccessAuthorization
                 str_contains($tool, 'voice_agent'), str_contains($tool, 'voice-agent') => 'integrations.voice_agent',
                 str_contains($tool, 'alice') => 'integrations.alice',
                 str_contains($tool, 'stations') => 'integrations.stations',
-                str_contains($tool, 'grafana') => 'integrations.grafana',
+                str_contains($tool, 'dashboards') => 'integrations.dashboards',
                 str_contains($tool, 'homekit') => 'integrations.homekit',
                 str_contains($tool, 'home_app'), str_contains($tool, 'home-app') => 'integrations.home_app',
                 str_contains($tool, 'wb_rule') => 'integrations.controller_rules',

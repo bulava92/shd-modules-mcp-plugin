@@ -58,7 +58,7 @@ final class McpVisibleModulesReader
         'status-page',
         'stickers',
         'zulip',
-        'grafana',
+        'dashboards',
         'alice',
         'homekit',
         'stations',

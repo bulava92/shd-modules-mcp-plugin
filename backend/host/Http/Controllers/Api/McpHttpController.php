@@ -653,9 +653,9 @@ class McpHttpController extends Controller
         if ($zulipOperationError !== null) {
             return $zulipOperationError;
         }
-        $grafanaOperationError = $this->mcpGrafanaOperationError($payload, $module);
-        if ($grafanaOperationError !== null) {
-            return $grafanaOperationError;
+        $dashboardsOperationError = $this->mcpDashboardsOperationError($payload, $module);
+        if ($dashboardsOperationError !== null) {
+            return $dashboardsOperationError;
         }
 
         $giteaOperationError = $this->mcpGiteaOperationError($payload, $module);

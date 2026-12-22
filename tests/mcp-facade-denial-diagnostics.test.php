@@ -85,7 +85,7 @@ namespace {
     require __DIR__.'/../backend/host/Http/Controllers/Api/McpResourcesPromptsActions.php';
     require __DIR__.'/../backend/host/Http/Controllers/Api/McpDomainExecutionAccessOperations.php';
     function app(string $class): object {
-        if ($class !== \App\Services\Grafana\GrafanaMcpToolPolicy::class) throw new RuntimeException($class);
+        if ($class !== \App\Services\Dashboards\DashboardsMcpToolPolicy::class) throw new RuntimeException($class);
         return new class { public function isProjectScoped(string $tool): bool { return false; } };
     }
     $scopeProbe = new class {

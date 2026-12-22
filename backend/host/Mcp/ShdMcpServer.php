@@ -132,7 +132,7 @@ MARKDOWN;
     {
         $resources = $catalog->resourcesForRequest($request);
         $uri = $request->input('params.uri');
-        if (is_string($uri) && str_starts_with($uri, 'shd://grafana/projects/')) {
+        if (is_string($uri) && str_starts_with($uri, 'shd://dashboards/projects/')) {
             foreach ($catalog->resources() as $resource) {
                 if ($resource instanceof NativeCatalogResourceTemplate
                     && $resource->uriTemplate()->match($uri) !== null

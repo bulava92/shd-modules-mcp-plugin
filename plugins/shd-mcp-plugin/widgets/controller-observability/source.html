@@ -1316,7 +1316,7 @@ progress::-moz-progress-bar {
 <main class="shell" data-shd-widget-engine="shd-universal-v1" data-widget-module="controller-observability"><section class="card">
   <div class="eyebrow">SHD MCP · controller observability</div>
   <h1 id="title">Контроллеры</h1><p class="lede" id="lede"></p>
-  <div class="toolbar"><button id="refresh" class="primary" type="button">Обновить</button><select id="source" hidden><option value="auto" data-i18n="sourceAuto">Автоматически</option><option value="native" data-i18n="sourceNative">Нативный источник</option><option value="influx" data-i18n="sourceInflux">Influx/Grafana</option></select></div>
+  <div class="toolbar"><button id="refresh" class="primary" type="button">Обновить</button><select id="source" hidden><option value="auto" data-i18n="sourceAuto">Автоматически</option><option value="native" data-i18n="sourceNative">Нативный источник</option><option value="influx" data-i18n="sourceInflux">Influx/Dashboards</option></select></div>
   <div id="status" class="status" role="status" aria-live="polite"></div><div id="summary" class="summary"></div><div id="content"></div>
 </section></main>
 <script>
@@ -1335,8 +1335,8 @@ progress::-moz-progress-bar {
       inventorySeparate:'Инвентарь устройств загружается отдельным запросом по выбранному контроллеру.',
       refresh:'Обновить',loading:'Загрузка…',empty:'Нет данных для отображения.',records:'записей',
       deviceCount:'устройств',controllerCount:'контроллеров',stateCount:'состояний',samples:'выборок',sampleOne:'выборка',sampleFew:'выборки',sampleMany:'выборок',
-      sourceAuto:'Автоматически',sourceNative:'Нативная история',sourceInflux:'История Influx/Grafana',
-      native:'Нативная история',influx:'История Influx/Grafana',available:'доступен',unavailable:'недоступен',notChecked:'не проверено',configurationOnly:'Показана конфигурация. Доступность истории не проверялась.',
+      sourceAuto:'Автоматически',sourceNative:'Нативная история',sourceInflux:'История Influx/Dashboards',
+      native:'Нативная история',influx:'История Influx/Dashboards',available:'доступен',unavailable:'недоступен',notChecked:'не проверено',configurationOnly:'Показана конфигурация. Доступность истории не проверялась.',
       configured:'настроен',points:'точек',source:'Источник',actualSource:'Фактический источник',sourceDetails:'Источник и качество',statisticsSummary:'Сводка статистики',summaryValue:'Значения',notAvailable:'нет данных',
       chartTitle:'Общий график',last:'последнее',seriesOne:'ряд',seriesFew:'ряда',seriesMany:'рядов',
       time:'Время',value:'Значение',name:'Название',controller:'Контроллер',device:'Устройство',
@@ -1368,8 +1368,8 @@ progress::-moz-progress-bar {
       inventorySeparate:'Device inventory is loaded by a separate request for the selected controller.',
       refresh:'Refresh',loading:'Loading…',empty:'No data to display.',records:'records',
       deviceCount:'devices',controllerCount:'controllers',stateCount:'states',samples:'samples',sampleOne:'sample',sampleFew:'samples',sampleMany:'samples',
-      sourceAuto:'Automatic',sourceNative:'Native history',sourceInflux:'Influx/Grafana history',
-      native:'Native history',influx:'Influx/Grafana history',available:'available',unavailable:'unavailable',notChecked:'not checked',configurationOnly:'Configuration is shown. History availability was not probed.',
+      sourceAuto:'Automatic',sourceNative:'Native history',sourceInflux:'Influx/Dashboards history',
+      native:'Native history',influx:'Influx/Dashboards history',available:'available',unavailable:'unavailable',notChecked:'not checked',configurationOnly:'Configuration is shown. History availability was not probed.',
       configured:'configured',points:'points',source:'Source',actualSource:'Actual source',sourceDetails:'Source and quality',statisticsSummary:'Statistics summary',summaryValue:'Values',notAvailable:'no data',
       chartTitle:'Shared chart',last:'last',seriesOne:'series',seriesFew:'series',seriesMany:'series',
       time:'Time',value:'Value',name:'Name',controller:'Controller',device:'Device',

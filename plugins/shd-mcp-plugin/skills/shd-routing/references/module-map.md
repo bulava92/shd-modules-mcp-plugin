@@ -45,7 +45,7 @@
   network-operation tools.
 - Status Page → monitor, history, group and incident tools.
 - Realtime and activity → session, event-cursor and audit/activity tools.
-- Grafana → project-scoped dashboards, data sources, metrics/logs, alerting and incident tools.
+- Dashboards → project-scoped dashboards, data sources, metrics/logs, alerting and incident tools.
 - Terms and contracts → Terms documents, completeness, revisions and point
   discussion tools.
 - Gitea → linked issue, label, comment and attachment tools.

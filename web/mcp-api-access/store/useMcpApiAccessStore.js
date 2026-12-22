@@ -3,7 +3,7 @@
 import { computed, reactive, ref } from 'vue';
 import { createMcpApiAccessApi, createTransportError } from '../api/mcpApiAccessApi.js';
 
-export const EXTERNAL_MODULE_KEYS = Object.freeze(['gitea', 'zulip', 'grafana']);
+export const EXTERNAL_MODULE_KEYS = Object.freeze(['gitea', 'zulip', 'dashboards']);
 
 const EXTERNAL_MODULE_SET = new Set(EXTERNAL_MODULE_KEYS);
 
@@ -40,7 +40,7 @@ const ENDPOINT_DESCRIPTION_KEYS = Object.freeze({
 	'status-page': 'Mcp_Endpoint_Description_StatusPage',
 	gitea: 'Mcp_Endpoint_Description_Gitea',
 	zulip: 'Mcp_Endpoint_Description_Zulip',
-	grafana: 'Mcp_Endpoint_Description_Grafana',
+	dashboards: 'Mcp_Endpoint_Description_Dashboards',
 	'projects-core': 'Mcp_Endpoint_Description_ProjectsCore',
 	'project-edit': 'Mcp_Endpoint_Description_ProjectEdit',
 	'repository-code': 'Mcp_Endpoint_Description_RepositoryCode',

@@ -80,7 +80,7 @@ class McpAccessController extends Controller
         'status-page' => 'Mcp_Module_StatusPage',
         'gitea' => 'SystemMap_Gitea',
         'zulip' => 'Common_Shared_846CF5E0B23D',
-        'grafana' => 'Common_Shared_D31DE6484761',
+        'dashboards' => 'Common_Shared_D31DE6484761',
         'projects-core' => 'Common_Projects',
         'files' => 'Section_Files',
         'services' => 'Common_Shared_8BB9E8B466FC',

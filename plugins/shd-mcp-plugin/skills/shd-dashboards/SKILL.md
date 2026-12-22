@@ -1,14 +1,14 @@
 ---
-name: shd-grafana
-description: Use when the user asks to inspect or manage project-scoped SHD Grafana dashboards, data sources, queries or alerting.
-metadata: modules=grafana
+name: shd-dashboards
+description: Use when the user asks to inspect or manage project-scoped SHD Dashboards dashboards, data sources, queries or alerting.
+metadata: modules=dashboards
 ---
 
-# SHD Grafana
+# SHD Dashboards
 
 ## Project context
 
-- Resolve the exact SHD project code before using project-scoped Grafana
+- Resolve the exact SHD project code before using project-scoped Dashboards
   operations. Dashboard and data-source results are limited to that project.
 - Search dashboards and list data sources first. Use only a data-source UID
   returned for the same project. Read the dashboard summary or exact panel
@@ -26,5 +26,5 @@ metadata: modules=grafana
   user requested.
 - Preserve unrelated dashboard content. Do not delete a dashboard, alert
   configuration or snapshot without an explicit request for that exact target.
-- Respect Grafana project and role checks. Never use a broad/raw API request
+- Respect Dashboards project and role checks. Never use a broad/raw API request
   to bypass project scoping or reveal datasource secrets.
