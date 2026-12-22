@@ -179,6 +179,18 @@ test('store.confirmRevoke rejects unconfirmed token and oauth revoke payloads', 
 	assert.ok(store.revokeTarget.value);
 	assert.equal(notifications.at(-1)?.type, 'error');
 
+	const tokenMissingStatus = createTestStore(async () => ({
+		ok: true,
+		status: 200,
+		text: async () => JSON.stringify({ item: { id: 10, name: 'dev' } }),
+	}));
+	tokenMissingStatus.store.openRevokeDialog({ kind: 'token', id: 10, name: 'dev' });
+	await assert.rejects(
+		() => tokenMissingStatus.store.confirmRevoke(),
+		(err) => err?.kind === 'invalid_response'
+	);
+	assert.equal(tokenMissingStatus.store.tokens.value[0].status, 'active');
+
 	const oauthSetup = createTestStore(async () => ({
 		ok: true,
 		status: 200,
@@ -206,10 +218,23 @@ test('store.confirmRevoke updates state on confirmed token and oauth revoke', as
 	assert.equal(tokenSetup.store.revokeTarget.value, null);
 	assert.equal(tokenSetup.notifications.at(-1)?.type, 'success');
 
+	const stringTokenSetup = createTestStore(async () => ({
+		ok: true,
+		status: 200,
+		text: async () => JSON.stringify({ success: true, item: { id: 'tok_uuid_1', name: 'ci', status: 'revoked' } }),
+	}));
+	stringTokenSetup.store.tokens.value = [{ id: 'tok_uuid_1', name: 'ci', status: 'active' }];
+	stringTokenSetup.store.selectedDiagnosticTokenId.value = 'tok_uuid_1';
+	stringTokenSetup.store.openRevokeDialog({ kind: 'token', id: 'tok_uuid_1', name: 'ci' });
+	await stringTokenSetup.store.confirmRevoke();
+	assert.equal(stringTokenSetup.store.tokens.value[0].status, 'revoked');
+	assert.equal(stringTokenSetup.store.selectedDiagnosticTokenId.value, null);
+	assert.equal(stringTokenSetup.store.revokeTarget.value, null);
+
 	const oauthSetup = createTestStore(async () => ({
 		ok: true,
 		status: 200,
-		text: async () => JSON.stringify({ ok: true }),
+		text: async () => JSON.stringify({ success: true, message: 'Revoked' }),
 	}));
 	oauthSetup.store.openRevokeDialog({ kind: 'oauth', id: 'gitea', name: 'Gitea' });
 	await oauthSetup.store.confirmRevoke();

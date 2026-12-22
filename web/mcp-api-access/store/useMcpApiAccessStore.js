@@ -681,9 +681,13 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 				const connConfirmed = Boolean(
 					conn
 					&& (connId === undefined || connId === null || String(connId) === String(target.id))
-					&& (conn.status === undefined || conn.status === 'revoked')
+					&& conn.status === 'revoked'
 				);
-				const flagConfirmed = Boolean(data && typeof data === 'object' && (data.revoked === true || data.ok === true || data.status === 'revoked'));
+				const flagConfirmed = Boolean(
+					data
+					&& typeof data === 'object'
+					&& (data.revoked === true || data.ok === true || data.success === true || data.status === 'revoked')
+				);
 				if (!connConfirmed && !flagConfirmed) {
 					throw createTransportError({
 						status: 0,
@@ -710,8 +714,8 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 				|| typeof item !== 'object'
 				|| item.id === undefined
 				|| item.id === null
-				|| Number(item.id) !== Number(target.id)
-				|| (item.status !== undefined && item.status !== 'revoked')
+				|| String(item.id) !== String(target.id)
+				|| item.status !== 'revoked'
 			) {
 				throw createTransportError({
 					status: 0,
@@ -720,10 +724,10 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 					message: t('Mcp_Diagnostics_InvalidResponse', 'Invalid server response'),
 				});
 			}
-			if (Number(selectedDiagnosticTokenId.value) === Number(item.id)) {
+			if (String(selectedDiagnosticTokenId.value) === String(item.id)) {
 				selectedDiagnosticTokenId.value = null;
 			}
-			tokens.value = tokens.value.map((existing) => (Number(existing.id) === Number(item.id) ? item : existing));
+			tokens.value = tokens.value.map((existing) => (String(existing.id) === String(item.id) ? item : existing));
 			notify(data?.message || t('Mcp_Token_Revoked'), 'success');
 			if (typeof window !== 'undefined') {
 				window.dispatchEvent(new CustomEvent('shd:mcp-token-revoked', { detail: { id: item.id } }));
