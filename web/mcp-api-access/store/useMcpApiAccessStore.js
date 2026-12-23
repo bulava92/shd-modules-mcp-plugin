@@ -3,7 +3,7 @@
 import { computed, reactive, ref } from 'vue';
 import { createMcpApiAccessApi, createTransportError } from '../api/mcpApiAccessApi.js';
 
-export const EXTERNAL_MODULE_KEYS = Object.freeze(['gitea', 'zulip', 'grafana']);
+export const EXTERNAL_MODULE_KEYS = Object.freeze(['gitea', 'zulip', 'dashboards']);
 
 const EXTERNAL_MODULE_SET = new Set(EXTERNAL_MODULE_KEYS);
 
@@ -40,7 +40,7 @@ const ENDPOINT_DESCRIPTION_KEYS = Object.freeze({
 	'status-page': 'Mcp_Endpoint_Description_StatusPage',
 	gitea: 'Mcp_Endpoint_Description_Gitea',
 	zulip: 'Mcp_Endpoint_Description_Zulip',
-	grafana: 'Mcp_Endpoint_Description_Grafana',
+	dashboards: 'Mcp_Endpoint_Description_Dashboards',
 	'projects-core': 'Mcp_Endpoint_Description_ProjectsCore',
 	'project-edit': 'Mcp_Endpoint_Description_ProjectEdit',
 	'repository-code': 'Mcp_Endpoint_Description_RepositoryCode',
@@ -96,6 +96,15 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 	});
 
 	let activeRefreshController = null;
+	let activeTokensRefreshController = null;
+	let oauthController = null;
+	let disposed = false;
+	let contextKey = null;
+	let createAttempt = null;
+	const oauthPage = ref(1);
+	const oauthHasMore = ref(false);
+	const oauthBusy = ref(false);
+	const oauthError = ref(null);
 
 	const mode = ref(initialBootstrap?.mode === 'api-docs' ? 'api-docs' : 'mcp-access');
 	const activeTab = ref('connection');
@@ -141,7 +150,6 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 	});
 
 	const endpoint = ref('');
-	const selectedEndpoint = ref('');
 	const selectedEndpointKey = ref('');
 	const moduleEndpoints = ref({});
 	const moduleLabels = ref({});
@@ -184,8 +192,10 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 	const diagnosticResults = ref([]);
 
 	const loading = ref(false);
+	const tokensLoading = ref(false);
 	const hasLoaded = ref(false);
 	const error = ref(null);
+	const tokensError = ref(null);
 	const pendingKeys = reactive(new Set());
 
 	// Strictly ephemeral in-memory dialog state.
@@ -198,6 +208,15 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 	function applyAccessPayload(payload) {
 		if (!payload || typeof payload !== 'object') return;
 
+		if (payload.actor_id != null && payload.organization_id != null) {
+			const next = `${payload.actor_id}:${payload.organization_id}`;
+			if (contextKey !== null && contextKey !== next) {
+				dispose();
+				if (typeof window !== 'undefined') window.location.reload();
+				return;
+			}
+			contextKey = next;
+		}
 		if (payload.permissions && typeof payload.permissions === 'object') {
 			permissions.mcp_read = Boolean(payload.permissions.read ?? permissions.mcp_read);
 			permissions.mcp_manage = Boolean(payload.permissions.manage ?? permissions.mcp_manage);
@@ -207,17 +226,14 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 		}
 
 		endpoint.value = String(payload.endpoint || '');
-		if (!selectedEndpoint.value && endpoint.value) {
-			selectedEndpoint.value = endpoint.value;
-			selectedEndpointKey.value = '';
-		}
-
 		organization.name = String(payload.organization?.name || '');
 		organization.logo_download_url = String(payload.organization?.logo_download_url || urls.logo_download || '');
 
 		moduleEndpoints.value = payload.module_endpoints && typeof payload.module_endpoints === 'object'
 			? { ...payload.module_endpoints }
 			: {};
+		if (selectedEndpointKey.value && !Object.hasOwn(moduleEndpoints.value, selectedEndpointKey.value)) selectedEndpointKey.value = '';
+		if ('oauth_connections' in payload || payload.oauth_error) applyOauthPage(payload);
 		moduleLabels.value = payload.module_labels && typeof payload.module_labels === 'object'
 			? { ...payload.module_labels }
 			: {};
@@ -245,7 +261,7 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 			oauthMeta.protected_resource_metadata = String(payload.oauth.protected_resource_metadata || '');
 		}
 
-		tokens.value = Array.isArray(payload.tokens) ? payload.tokens.map((item) => ({ ...item })) : [];
+		applyTokensPayload(payload);
 
 		if (payload.capabilities && typeof payload.capabilities === 'object') {
 			capabilities.modules = Array.isArray(payload.capabilities.modules) ? [...payload.capabilities.modules] : [];
@@ -271,15 +287,6 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 			permissions.diagnostics = permissions.diagnostics || allowlistedDiagnostics.value.length > 0;
 		}
 		hasLoaded.value = true;
-
-		if (selectedDiagnosticTokenId.value !== null) {
-			const stillActive = tokens.value.some(
-				(item) => Number(item.id) === Number(selectedDiagnosticTokenId.value) && item.status === 'active'
-			);
-			if (!stillActive) {
-				selectedDiagnosticTokenId.value = null;
-			}
-		}
 	}
 
 	if (initialBootstrap?.initial) {
@@ -340,7 +347,6 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 		if (!entries.length) return null;
 		return (
 			entries.find((item) => item.key === selectedEndpointKey.value) ||
-			entries.find((item) => item.url === selectedEndpoint.value) ||
 			entries[0]
 		);
 	});
@@ -363,7 +369,7 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 	});
 
 	const clientConfigs = computed(() => {
-		const targetEndpoint = selectedEndpoint.value || endpoint.value;
+		const targetEndpoint = selectedEndpointEntry.value?.url;
 		if (!targetEndpoint) return [];
 		const placeholderToken = '<MCP_TOKEN>';
 		return [
@@ -385,7 +391,7 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 				id: 'cursor-cline',
 				name: 'Cursor / Cline',
 				text: JSON.stringify(
-					{ mcpServers: { shd: { url: targetEndpoint, headers: { 'X-System-Data-Token': placeholderToken } } } },
+					{ mcpServers: { shd: { url: targetEndpoint, headers: { Authorization: `Bearer ${placeholderToken}` } } } },
 					null,
 					2
 				),
@@ -440,7 +446,7 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 
 	const selectedDiagnosticToken = computed(() => {
 		if (selectedDiagnosticTokenId.value === null) return null;
-		return activeTokens.value.find((item) => Number(item.id) === Number(selectedDiagnosticTokenId.value)) || null;
+		return activeTokens.value.find((item) => String(item.id) === String(selectedDiagnosticTokenId.value)) || null;
 	});
 
 	function setActiveTab(tab) {
@@ -455,7 +461,6 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 
 	function selectEndpoint(entry) {
 		if (!entry || !entry.url) return;
-		selectedEndpoint.value = entry.url;
 		selectedEndpointKey.value = entry.key;
 	}
 
@@ -464,19 +469,19 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 			selectedDiagnosticTokenId.value = null;
 			return;
 		}
-		const numericId = Number(tokenId);
-		const found = activeTokens.value.find((item) => Number(item.id) === numericId);
+		const id = String(tokenId);
+		const found = activeTokens.value.find((item) => String(item.id) === id);
 		if (!found) return;
-		selectedDiagnosticTokenId.value = numericId;
+		selectedDiagnosticTokenId.value = id;
 	}
 
 	function toggleDiagnosticToken(tokenId) {
-		const numericId = Number(tokenId);
-		if (selectedDiagnosticTokenId.value === numericId) {
+		const id = String(tokenId);
+		if (selectedDiagnosticTokenId.value === id) {
 			selectedDiagnosticTokenId.value = null;
 			return;
 		}
-		selectDiagnosticToken(numericId);
+		selectDiagnosticToken(id);
 	}
 
 	function formatDateTime(value) {
@@ -515,8 +520,83 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 		};
 	}
 
+	function normalizeTokenErrorState(err) {
+		const normalized = normalizeErrorState(err);
+		return {
+			...normalized,
+			retryable: typeof err?.retryable === 'boolean'
+				? err.retryable
+				: (normalized.kind !== 'forbidden' && normalized.kind !== 'unauthorized'),
+		};
+	}
+
+	function applyTokensPayload(payload) {
+		tokens.value = Array.isArray(payload?.tokens) ? payload.tokens.map((item) => ({ ...item })) : [];
+		tokensError.value = payload?.tokens_error && typeof payload.tokens_error === 'object'
+			? normalizeTokenErrorState(payload.tokens_error)
+			: null;
+		if (selectedDiagnosticTokenId.value !== null && !tokens.value.some((item) => String(item.id) === String(selectedDiagnosticTokenId.value) && item.status === 'active')) {
+			selectedDiagnosticTokenId.value = null;
+		}
+	}
+
+	async function refreshTokens() {
+		if (disposed || loading.value || mode.value !== 'mcp-access') return null;
+		if (!permissions.mcp_read) {
+			tokensError.value = normalizeTokenErrorState({ status: 403, kind: 'forbidden', code: 'mcp_tokens_forbidden', message: t('Common_AccessDenied', 'Forbidden'), retryable: false });
+			return null;
+		}
+		activeTokensRefreshController?.abort();
+		const controller = new AbortController();
+		activeTokensRefreshController = controller;
+		tokensLoading.value = true;
+
+		try {
+			const data = await api.fetchTokens(urls.access, { signal: controller.signal });
+			if (activeTokensRefreshController !== controller) return null;
+			if (!Array.isArray(data?.tokens)) throw createTransportError({ kind: 'invalid_response', message: t('Mcp_Diagnostics_InvalidResponse') });
+			applyTokensPayload(data);
+			return data;
+		} catch (err) {
+			if (err?.aborted || activeTokensRefreshController !== controller) return null;
+			tokensError.value = normalizeTokenErrorState(err);
+			notify(tokensError.value.message, 'error');
+			return null;
+		} finally {
+			if (activeTokensRefreshController === controller) {
+				tokensLoading.value = false;
+				activeTokensRefreshController = null;
+			}
+		}
+	}
+
+	function applyOauthPage(payload) {
+		oauthError.value = payload.oauth_error || null;
+		oauthConnections.value = Array.isArray(payload.oauth_connections) ? payload.oauth_connections : [];
+		oauthPage.value = Number(payload.oauth_page) || 1;
+		oauthHasMore.value = Boolean(payload.oauth_has_more);
+	}
+
+	async function loadOauthPage(page) {
+		if (disposed || loading.value) return;
+		oauthController?.abort();
+		const controller = new AbortController();
+		oauthController = controller;
+		oauthBusy.value = true;
+		try {
+			const data = await api.fetchOauthPage(urls.access, page, { signal: controller.signal });
+			if (oauthController !== controller) return;
+			if (!Array.isArray(data?.oauth_connections)) throw createTransportError({ kind: 'invalid_response', message: t('Mcp_Diagnostics_InvalidResponse') });
+			applyOauthPage(data);
+		} catch (err) {
+			if (oauthController === controller && !err?.aborted) oauthError.value = normalizeErrorState(err);
+		} finally {
+			if (oauthController === controller) { oauthBusy.value = false; oauthController = null; }
+		}
+	}
+
 	async function refreshAccess() {
-		if (mode.value !== 'mcp-access') return null;
+		if (disposed || mode.value !== 'mcp-access') return null;
 		if (!permissions.mcp_read) {
 			error.value = {
 				status: 403,
@@ -526,25 +606,42 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 			};
 			return null;
 		}
-		if (activeRefreshController) {
-			activeRefreshController.abort();
-		}
-		activeRefreshController = new AbortController();
+		activeRefreshController?.abort();
+		activeTokensRefreshController?.abort();
+		activeTokensRefreshController = null;
+		tokensLoading.value = false;
+		oauthController?.abort();
+		oauthController = null;
+		oauthBusy.value = false;
+		const controller = new AbortController();
+		activeRefreshController = controller;
 		loading.value = true;
 		error.value = null;
 
 		try {
-			const data = await api.fetchAccess(urls.access, { signal: activeRefreshController.signal });
+			const data = await api.fetchAccess(urls.access, { signal: controller.signal });
+			if (activeRefreshController !== controller) return null;
 			applyAccessPayload(data);
 			return data;
 		} catch (err) {
-			if (err?.aborted) return null;
+			if (err?.aborted || activeRefreshController !== controller) return null;
 			error.value = normalizeErrorState(err);
+			if ([401, 403].includes(error.value.status)) {
+				permissions.mcp_read = false;
+				applyAccessPayload({ capabilities: {}, oauth: {}, oauth_connections: [], diagnostics: [], permissions: { read: false, manage: false, diagnostics: false } });
+				diagnosticResults.value = [];
+				createAttempt = null;
+			}
+			// Keep the displayed catalog as stale context; never act on stale authorizations.
+			for (const flag of ['mcp_manage', 'create', 'update', 'revoke', 'diagnostics']) permissions[flag] = false;
+			selectedDiagnosticTokenId.value = null;
+			clearCreatedTokenSecret();
+			revokeTarget.value = null;
+			createDialogOpen.value = false;
 			notify(error.value.message, 'error');
 			return null;
 		} finally {
-			loading.value = false;
-			activeRefreshController = null;
+			if (activeRefreshController === controller) { loading.value = false; activeRefreshController = null; }
 		}
 	}
 
@@ -554,7 +651,7 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 	}
 
 	function openCreateDialog() {
-		if (!permissions.mcp_manage || !permissions.create || !urls.token_create) return;
+		if (disposed || loading.value || !permissions.mcp_manage || !permissions.create || !urls.token_create) return;
 		clearCreatedTokenSecret();
 		createDialogOpen.value = true;
 	}
@@ -565,7 +662,7 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 	}
 
 	async function createToken(rawName) {
-		if (!permissions.mcp_manage || !permissions.create || !urls.token_create) {
+		if (disposed || loading.value || !permissions.mcp_manage || !permissions.create || !urls.token_create) {
 			throw createTransportError({ status: 403, kind: 'forbidden', message: t('McpSurface_ReadOnlyTokensNotice') });
 		}
 		const lockKey = 'create-token';
@@ -576,9 +673,20 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 		error.value = null;
 
 		try {
-			const data = await api.createToken(urls.token_create, trimmedName);
+			if (!createAttempt || createAttempt.name !== trimmedName) {
+				createAttempt = { name: trimmedName, key: globalThis.crypto.randomUUID() };
+			}
+			const data = await api.createToken(urls.token_create, trimmedName, createAttempt.key);
+			if (disposed || !permissions.mcp_manage || !permissions.create) return null;
 			const item = data?.item;
 			const tokenSecret = typeof data?.token === 'string' ? data.token : '';
+			if (data?.replayed === true && item?.id && !tokenSecret) {
+				tokens.value = [item, ...tokens.value.filter((v) => String(v.id) !== String(item.id))];
+				createAttempt = null;
+				createDialogOpen.value = false;
+				notify(t('Mcp_TokenIssueUncertain'), 'warning');
+				return data;
+			}
 			if (!item || typeof item !== 'object' || item.id === undefined || item.id === null || !tokenSecret) {
 				throw createTransportError({
 					status: 0,
@@ -588,10 +696,10 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 				});
 			}
 
-			tokens.value = [item, ...tokens.value];
+			createAttempt = null;
+			tokens.value = [item, ...tokens.value.filter((v) => String(v.id) !== String(item.id))];
 			if (item.status === 'active') {
-				const numericId = Number(item.id);
-				selectedDiagnosticTokenId.value = Number.isFinite(numericId) ? numericId : item.id;
+				selectedDiagnosticTokenId.value = String(item.id);
 			}
 			// Keep one-time secret ONLY in ephemeral dialog ref; cleared immediately on dialog close/unmount.
 			createdTokenSecret.value = tokenSecret;
@@ -603,6 +711,11 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 			}
 			return data;
 		} catch (err) {
+			if (disposed) return null;
+			if (err?.kind === 'timeout' || err?.kind === 'network_error' || Number(err?.status || 0) >= 500 || err?.kind === 'invalid_response') {
+				err.message = t('Mcp_TokenIssueUncertain');
+				await refreshTokens();
+			}
 			const normalized = normalizeErrorState(err);
 			error.value = normalized;
 			notify(normalized.message, 'error');
@@ -613,7 +726,7 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 	}
 
 	async function renameToken(tokenId, rawName) {
-		if (!permissions.mcp_manage || !permissions.update || !urls.token_rename_template) {
+		if (disposed || loading.value || !permissions.mcp_manage || !permissions.update || !urls.token_rename_template) {
 			throw createTransportError({ status: 403, kind: 'forbidden', message: t('McpSurface_ReadOnlyTokensNotice') });
 		}
 		const name = String(rawName ?? '').trim();
@@ -629,9 +742,9 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 
 		try {
 			const data = await api.renameToken(urls.token_rename_template, tokenId, name);
-			if (data?.item) {
-				tokens.value = tokens.value.map((item) => (Number(item.id) === Number(data.item.id) ? data.item : item));
-			}
+			if (disposed || !permissions.update) return null;
+			if (!data?.item || String(data.item.id) !== String(tokenId)) throw createTransportError({ kind: 'invalid_response', message: t('Mcp_Diagnostics_InvalidResponse') });
+			tokens.value = tokens.value.map((item) => String(item.id) === String(tokenId) ? data.item : item);
 			notify(data?.message || t('Mcp_Token_Updated'), 'success');
 			if (typeof window !== 'undefined' && data?.item) {
 				window.dispatchEvent(new CustomEvent('shd:mcp-token-renamed', { detail: { id: data.item.id, name: data.item.name } }));
@@ -648,7 +761,7 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 	}
 
 	function openRevokeDialog(target) {
-		if (!permissions.mcp_manage || !permissions.revoke || !target) return;
+		if (disposed || loading.value || !permissions.mcp_manage || !permissions.revoke || !target) return;
 		const revokeUrl = target.kind === 'oauth' ? urls.oauth_revoke_template : urls.token_revoke_template;
 		if (!revokeUrl) return;
 		revokeTarget.value = { ...target };
@@ -662,7 +775,7 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 		const target = explicitTarget || revokeTarget.value;
 		if (!target) return null;
 		const revokeUrl = target.kind === 'oauth' ? urls.oauth_revoke_template : urls.token_revoke_template;
-		if (!permissions.mcp_manage || !permissions.revoke || !revokeUrl) {
+		if (disposed || loading.value || !permissions.mcp_manage || !permissions.revoke || !revokeUrl) {
 			throw createTransportError({ status: 403, kind: 'forbidden', message: t('McpSurface_ReadOnlyTokensNotice') });
 		}
 
@@ -675,21 +788,9 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 		try {
 			if (target.kind === 'oauth') {
 				const data = await api.revokeOauthConnection(urls.oauth_revoke_template, target.id);
-				const conn = (data?.item && typeof data.item === 'object')
-					? data.item
-					: (data?.connection && typeof data.connection === 'object' ? data.connection : null);
-				const connId = conn ? (conn.key ?? conn.id) : null;
-				const connConfirmed = Boolean(
-					conn
-					&& (connId === undefined || connId === null || String(connId) === String(target.id))
-					&& conn.status === 'revoked'
-				);
-				const flagConfirmed = Boolean(
-					data
-					&& typeof data === 'object'
-					&& (data.revoked === true || data.ok === true || data.success === true || data.status === 'revoked')
-				);
-				if (!connConfirmed && !flagConfirmed) {
+				if (disposed) return null;
+				if (data?.key !== target.id || !Number.isSafeInteger(data.revoked_tokens) || data.revoked_tokens < 0 ||
+					!Number.isSafeInteger(data.consumed_codes) || data.consumed_codes < 0 || data.revoked_tokens + data.consumed_codes === 0) {
 					throw createTransportError({
 						status: 0,
 						kind: 'invalid_response',
@@ -709,6 +810,7 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 			}
 
 			const data = await api.revokeToken(urls.token_revoke_template, target.id);
+			if (disposed) return null;
 			const item = data?.item;
 			if (
 				!item
@@ -736,6 +838,7 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 			revokeTarget.value = null;
 			return data;
 		} catch (err) {
+			if (target.kind === 'oauth' && err?.status === 409) await loadOauthPage(oauthPage.value);
 			const normalized = normalizeErrorState(err);
 			error.value = normalized;
 			notify(normalized.message, 'error');
@@ -747,7 +850,7 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 
 	async function runDiagnostic(action) {
 		const normalizedAction = String(action || '');
-		if (!permissions.diagnostics) {
+		if (disposed || loading.value || !permissions.diagnostics) {
 			throw createTransportError({ status: 403, kind: 'forbidden', message: t('Common_AccessDenied', 'Forbidden') });
 		}
 		if (!urls.diagnostics || allowlistedDiagnostics.value.length === 0) {
@@ -776,20 +879,22 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 		try {
 			const data = await api.runDiagnostic(urls.diagnostics, {
 				action: normalizedAction,
-				tokenId: Number(token.id),
+				tokenId: String(token.id),
 			});
+			if (disposed || !permissions.diagnostics) return null;
+			if (data?.diagnostic_scope !== 'internal_catalog' || data.checks_external_ingress !== false || data.checks_tool_invocation !== false || data.status !== 'internal_catalog_ok') throw createTransportError({ kind: 'invalid_response', message: t('Mcp_Diagnostics_InvalidResponse') });
 			const entry = {
 				id: `${normalizedAction}-${Date.now()}`,
 				action: normalizedAction,
-				tokenId: Number(token.id),
+				tokenId: String(token.id),
 				tokenName: String(token.name || ''),
-				status: String(data?.status || 'ok'),
+				status: data.status,
 				duration_ms: Number(data?.duration_ms ?? 0),
 				summary: data?.summary || {},
 				error: data?.error || null,
 			};
 			diagnosticResults.value = [entry, ...diagnosticResults.value.slice(0, 9)];
-			notify(entry.error || t('Common_Done', 'Done'), entry.error ? 'error' : 'success');
+			notify(t('Mcp_Diagnostics_ScopeBoundary'), 'info');
 			return entry;
 		} catch (err) {
 			const normalized = normalizeErrorState(err);
@@ -829,6 +934,10 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 	}
 
 	function dispose() {
+		disposed = true;
+		createAttempt = null;
+		oauthController?.abort();
+		oauthController = null;
 		clearCreatedTokenSecret();
 		createDialogOpen.value = false;
 		revokeTarget.value = null;
@@ -836,6 +945,8 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 			activeRefreshController.abort();
 			activeRefreshController = null;
 		}
+		activeTokensRefreshController?.abort();
+		activeTokensRefreshController = null;
 	}
 
 	return {
@@ -851,7 +962,6 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 		apiDocs,
 		organization,
 		endpoint,
-		selectedEndpoint,
 		selectedEndpointKey,
 		moduleEndpoints,
 		server,
@@ -859,14 +969,16 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 		authMethods,
 		oauthMeta,
 		tokens,
-		oauthConnections,
+		oauthConnections, oauthPage, oauthHasMore, oauthBusy, oauthError, loadOauthPage,
 		capabilities,
 		allowlistedDiagnostics,
 		selectedDiagnosticTokenId,
 		diagnosticResults,
 		loading,
+		tokensLoading,
 		hasLoaded,
 		error,
+		tokensError,
 		pendingKeys,
 		createDialogOpen,
 		createdTokenSecret,
@@ -891,6 +1003,7 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 		formatDateTime,
 		copyText,
 		refreshAccess,
+		refreshTokens,
 		clearCreatedTokenSecret,
 		openCreateDialog,
 		closeCreateDialog,

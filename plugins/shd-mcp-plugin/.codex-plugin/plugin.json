@@ -28,7 +28,7 @@
     "project-edit",
     "repository-code",
     "Zulip",
-    "Grafana",
+    "Dashboards",
     "AirBase dashboards",
     "AI fields",
     "Omni",
@@ -44,7 +44,7 @@
   "interface": {
     "displayName": "SHD MCP",
     "shortDescription": "SHD projects and operations",
-    "longDescription": "Installable SHD MCP workflows for projects, ProjectBase, AirBase, Knowledge, tasks, documents, finance, CRM, inventory, analytics, service operations, Grafana, Zulip and linked Gitea; PDF Scheme Editor plan geometry with focused room and wall/window/door tracing.",
+    "longDescription": "Installable SHD MCP workflows for projects, ProjectBase, AirBase, Knowledge, tasks, documents, finance, CRM, inventory, analytics, service operations, Dashboards, Zulip and linked Gitea; PDF Scheme Editor plan geometry with focused room and wall/window/door tracing.",
     "developerName": "SHD",
     "category": "Productivity",
     "capabilities": [

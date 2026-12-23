@@ -638,7 +638,7 @@ trait McpResourcesPromptsActions
             || str_contains($tool, 'alice')
             || str_contains($tool, 'homekit')
             || str_contains($tool, 'voice_agent')
-            || str_contains($tool, 'grafana')
+            || str_contains($tool, 'dashboards')
             || str_contains($tool, 'wb_rule')
             || str_contains($tool, 'loxone')
             || str_contains($tool, 'stations')

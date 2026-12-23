@@ -118,9 +118,10 @@
 					class="mcp-api-surface__diag-item"
 				>
 					<div class="mcp-api-surface__diag-head">
-						<strong>{{ result.action }} · {{ result.tokenName }} · {{ result.status }}</strong>
+						<strong>{{ result.action }} · {{ result.tokenName }}</strong>
 						<span class="mcp-api-surface__diag-duration">{{ result.duration_ms }} ms</span>
 					</div>
+					<p class="mcp-api-surface__card-hint">{{ store.t('Mcp_Diagnostics_ScopeBoundary') }}</p>
 					<pre class="mcp-api-surface__pre">{{ formatSummary(result.summary) }}</pre>
 					<div v-if="result.error" class="shd-notice shd-notice--error shd-notice--between mcp-api-surface__field-error" role="alert">
 						<span>{{ result.error }}</span>
@@ -177,7 +178,7 @@ function onSelectToken(rawValue) {
 		props.store.selectDiagnosticToken(null);
 		return;
 	}
-	props.store.selectDiagnosticToken(Number(rawValue));
+	props.store.selectDiagnosticToken(String(rawValue));
 }
 
 async function execute(action) {

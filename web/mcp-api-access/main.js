@@ -31,9 +31,16 @@ function mountMcpApiAccess() {
 	rootEl.setAttribute('data-mcp-api-access-ready', '1');
 	window.SHDSvgIcons?.replaceDataIcons?.(rootEl);
 
-	window.addEventListener('beforeunload', () => {
-		store.dispose();
-	}, { once: true });
+	// Rebuild permissions and clear Swagger/dialog state at the real shell boundary.
+	let mounted = true;
+	const leave = () => {
+		if (!mounted) return;
+		mounted = false;
+		app.unmount();
+	};
+	window.addEventListener('shd:organization:changed', () => { leave(); window.location.reload(); }, { once: true });
+	window.addEventListener('pagehide', leave, { once: true });
+	window.addEventListener('pageshow', (event) => { if (event.persisted) window.location.reload(); });
 }
 
 if (document.readyState === 'loading') {

@@ -693,7 +693,8 @@ trait McpTasksAndDocumentsExecutionOperations
         }
 
         $panelModule = trim((string) request()->attributes->get('ai_panel_mcp_module', ''));
-        $transport = $panelModule !== '' ? 'web' : 'mcp';
+        $transport = $panelModule !== '' ? 'web' : $this->mcpAccessTransport();
+
         return app(AccessDecisionService::class)->allows(
             $user,
             $operation,
@@ -702,7 +703,7 @@ trait McpTasksAndDocumentsExecutionOperations
                 'organization' => $organization,
                 'transport' => $transport,
                 'request' => request(),
-                'transport_authenticated' => $panelModule === '',
+                'transport_authenticated' => $transport === 'mcp',
                 'scope_probe' => $scopeProbe,
             ],
         );

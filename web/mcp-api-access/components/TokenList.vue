@@ -20,11 +20,35 @@
 			</template>
 
 			<div
-				v-if="store.loading.value && !store.hasLoaded.value"
+				v-if="(store.loading.value && !store.hasLoaded.value) || (store.tokensLoading.value && store.tokens.value.length === 0)"
 				class="mcp-api-surface__schema-state"
 				role="status"
 			>
 				{{ store.t('Common_Loading') }}
+			</div>
+
+			<div
+				v-else-if="store.tokensError.value"
+				class="shd-notice shd-notice--between mcp-api-surface__alert"
+				:class="tokensAlertToneClass"
+				role="alert"
+				:data-mcp-tokens-state="tokensForbidden ? 'forbidden' : 'unavailable'"
+			>
+				<div class="mcp-api-surface__alert-copy">
+					<strong>{{ store.tokensError.value.message || store.t('Common_ErrorLoading') }}</strong>
+					<span v-if="store.tokensError.value.status" class="mcp-api-surface__alert-code">
+						HTTP {{ store.tokensError.value.status }}
+					</span>
+				</div>
+				<button
+					v-if="store.tokensError.value.retryable"
+					type="button"
+					class="pb-btn"
+					:disabled="store.tokensLoading.value"
+					@click="store.refreshTokens()"
+				>
+					{{ store.t('Common_Retry') }}
+				</button>
 			</div>
 
 			<div
@@ -126,14 +150,14 @@
 			</div>
 
 			<div
-				v-else-if="store.error.value && !store.hasLoaded.value && store.oauthConnections.value.length === 0"
+				v-else-if="store.oauthError.value || (store.error.value && !store.hasLoaded.value && store.oauthConnections.value.length === 0)"
 				class="shd-notice shd-notice--error shd-notice--between mcp-api-surface__alert mcp-api-surface__alert--danger"
 				role="alert"
 			>
 				<div class="mcp-api-surface__alert-copy">
-					<strong>{{ store.error.value.message || store.t('Common_ErrorLoading') }}</strong>
+					<strong>{{ store.oauthError.value?.message || store.error.value?.message || store.t('Common_ErrorLoading') }}</strong>
 				</div>
-				<button type="button" class="pb-btn" :disabled="store.loading.value" @click="store.refreshAccess()">
+				<button type="button" class="pb-btn" :disabled="store.loading.value" @click="store.loadOauthPage(store.oauthPage.value)">
 					{{ store.t('Common_Retry') }}
 				</button>
 			</div>
@@ -183,6 +207,10 @@
 			</div>
 
 			<p v-else class="shd-empty-state shd-empty-state--widget">{{ store.t('McpSurface_NoOAuthConnections') }}</p>
+			<nav v-if="store.oauthPage.value > 1 || store.oauthHasMore.value">
+				<button type="button" class="pb-btn" :disabled="store.oauthBusy.value || store.loading.value || store.oauthPage.value <= 1" @click="store.loadOauthPage(store.oauthPage.value - 1)">{{ store.t('Common_Back') }}</button>
+				<button type="button" class="pb-btn" :disabled="store.oauthBusy.value || store.loading.value || !store.oauthHasMore.value" @click="store.loadOauthPage(store.oauthPage.value + 1)">{{ store.t('Common_Next') }}</button>
+			</nav>
 		</ProfileCard>
 
 		<ShdDialog
@@ -254,8 +282,16 @@ const editingName = ref('');
 const renameError = ref('');
 const renameInputRef = ref(null);
 
+const tokensForbidden = computed(() =>
+	['forbidden', 'unauthorized'].includes(props.store.tokensError.value?.kind)
+);
 const canCreateToken = computed(() =>
-	Boolean(props.store.permissions.mcp_manage && props.store.permissions.create && props.store.urls.token_create)
+	Boolean(props.store.permissions.mcp_manage && props.store.permissions.create && props.store.urls.token_create && !tokensForbidden.value)
+);
+const tokensAlertToneClass = computed(() =>
+	['rate_limited', 'timeout', 'offline'].includes(props.store.tokensError.value?.kind)
+		? 'shd-notice--warning mcp-api-surface__alert--warn'
+		: 'shd-notice--error mcp-api-surface__alert--danger'
 );
 const canRenameToken = computed(() =>
 	Boolean(props.store.permissions.mcp_manage && props.store.permissions.update && props.store.urls.token_rename_template)
@@ -278,7 +314,7 @@ function focusRenameInput() {
 }
 
 function isSelectedForDiag(tokenId) {
-	return Number(props.store.selectedDiagnosticTokenId.value) === Number(tokenId);
+	return String(props.store.selectedDiagnosticTokenId.value) === String(tokenId);
 }
 
 function startRename(token) {

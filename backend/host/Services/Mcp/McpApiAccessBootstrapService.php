@@ -63,7 +63,6 @@ class McpApiAccessBootstrapService
                 'plugin_repo' => 'https://github.com/bulava92/shd-mcp-plugin',
             ],
             'initial' => $accessPayload,
-            'oauth_connections' => $this->oauthConnectionsForUser((int) $user->id),
             'catalog_error' => $catalogError,
         ];
     }
@@ -126,68 +125,43 @@ class McpApiAccessBootstrapService
     /**
      * Return redacted OAuth connection metadata (never secrets or token hashes).
      *
-     * @return list<array{key: string, name: string, resource: string, last_used_at: string|null, status: string}>
+     * @return array{oauth_connections: array, oauth_page: int, oauth_has_more: bool}
      */
-    private function oauthConnectionsForUser(int $userId): array
+    public function oauthPage(int $userId, int $organizationId, int $page): array
     {
-        if ($userId < 1 || ! McpOauthToken::tableAvailable()) {
-            return [];
-        }
-
-        $now = now();
-        $tokens = McpOauthToken::query()
-            ->where('user_id', $userId)
-            ->where(function ($query) use ($now): void {
-                $query->whereNotNull('revoked_at')
-                    ->orWhere(function ($query) use ($now): void {
-                        $query->whereNull('revoked_at')
-                            ->where(function ($query) use ($now): void {
-                                $query->where('access_token_expires_at', '>', $now)
-                                    ->orWhere('refresh_token_expires_at', '>', $now);
-                            });
-                    });
+        $query = McpOauthToken::query()
+            ->where('user_id', $userId)->where('organization_id', $organizationId)
+            ->where(function ($query): void {
+                $query->whereNotNull('revoked_at')->orWhere('access_token_expires_at', '>', now())
+                    ->orWhere('refresh_token_expires_at', '>', now());
             })
-            ->orderBy('created_at')
-            ->get(['client_id', 'resource', 'last_used_at', 'revoked_at']);
+            ->selectRaw('MIN(client_id) AS client_id, MIN(resource) AS resource, MAX(last_used_at) AS last_used_at, MAX(CASE WHEN revoked_at IS NULL THEN 1 ELSE 0 END) AS is_active')
+            ->groupByRaw('HEX(client_id), HEX(resource)')
+            ->orderByDesc('is_active')->orderByRaw('HEX(client_id), HEX(resource)');
+        $rows = $query->simplePaginate(20, ['*'], 'oauth_page', $page);
+        $items = collect($rows->items())->map(static function (McpOauthToken $token): array {
+            $clientId = (string) $token->client_id;
+            $clientParts = parse_url($clientId);
+            $clientHost = is_array($clientParts) ? trim((string) ($clientParts['host'] ?? '')) : '';
+            $clientName = preg_match('/\Amcp_[A-Za-z0-9_-]{16,128}\z/D', $clientId) === 1
+                ? tr('Profile_McpOauth_ChatGPT')
+                : ($clientHost !== '' ? $clientHost : tr('Profile_McpOauth_UnknownClient'));
 
-        return $tokens
-            ->groupBy(static fn (McpOauthToken $token): string => McpOauthToken::connectionKey(
-                (string) $token->client_id,
-                (string) $token->resource,
-            ))
-            ->map(static function ($connectionTokens, string $connectionKey): array {
-                /** @var McpOauthToken $token */
-                $token = $connectionTokens->first();
-                $clientId = (string) $token->client_id;
-                $clientParts = parse_url($clientId);
-                $clientHost = is_array($clientParts) ? trim((string) ($clientParts['host'] ?? '')) : '';
-                $clientName = preg_match('/\Amcp_[A-Za-z0-9_-]{16,128}\z/D', $clientId) === 1
-                    ? tr('Profile_McpOauth_ChatGPT')
-                    : ($clientHost !== '' ? $clientHost : tr('Profile_McpOauth_UnknownClient'));
+            $resource = (string) $token->resource;
+            $resourceParts = parse_url($resource);
+            $resourceHost = is_array($resourceParts) ? trim((string) ($resourceParts['host'] ?? '')) : '';
+            $resourcePort = is_array($resourceParts) && isset($resourceParts['port']) ? ':'.(int) $resourceParts['port'] : '';
+            $resourcePath = is_array($resourceParts) ? trim((string) ($resourceParts['path'] ?? ''), '/') : '';
+            $resourceLabel = $resourceHost.$resourcePort.($resourcePath !== '' ? '/'.$resourcePath : '');
+            return [
+                'key' => McpOauthToken::connectionKey($clientId, $resource),
+                'name' => $clientName,
+                'resource' => $resourceLabel,
+                'last_used_at' => $token->last_used_at?->toIso8601String(),
+                'status' => (int) $token->is_active === 1 ? 'active' : 'revoked',
+            ];
+        })->all();
 
-                $resource = (string) $token->resource;
-                $resourceParts = parse_url($resource);
-                $resourceHost = is_array($resourceParts) ? trim((string) ($resourceParts['host'] ?? '')) : '';
-                $resourcePort = is_array($resourceParts) && isset($resourceParts['port']) ? ':'.(int) $resourceParts['port'] : '';
-                $resourcePath = is_array($resourceParts) ? trim((string) ($resourceParts['path'] ?? ''), '/') : '';
-                $resourceLabel = $resourceHost.$resourcePort.($resourcePath !== '' ? '/'.$resourcePath : '');
-                $lastUsedAt = $connectionTokens
-                    ->pluck('last_used_at')
-                    ->filter()
-                    ->sortBy(static fn ($date): int => $date->getTimestamp())
-                    ->last();
-
-                return [
-                    'key' => $connectionKey,
-                    'name' => $clientName,
-                    'resource' => $resourceLabel,
-                    'last_used_at' => $lastUsedAt?->toIso8601String(),
-                    'status' => $connectionTokens->contains(static fn (McpOauthToken $connectionToken): bool => $connectionToken->revoked_at === null)
-                        ? 'active'
-                        : 'revoked',
-                ];
-            })
-            ->values()
-            ->all();
+        return ['oauth_connections' => $items, 'oauth_page' => $page, 'oauth_has_more' => $rows->hasMorePages()];
     }
 }

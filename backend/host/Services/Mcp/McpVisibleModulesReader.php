@@ -58,7 +58,7 @@ final class McpVisibleModulesReader
         'status-page',
         'stickers',
         'zulip',
-        'grafana',
+        'dashboards',
         'alice',
         'homekit',
         'stations',
@@ -88,6 +88,26 @@ final class McpVisibleModulesReader
             static fn (string $module): bool => in_array($module, $allowedModules, true)));
     }
 
+    /** Keep authenticated web-session context without inheriting a token or exec transport. */
+    public static function webCatalogRequest(Request $request, ShdUser $actor): Request
+    {
+        $catalogRequest = Request::createFrom($request);
+        $catalogRequest->setUserResolver(static fn (): ShdUser => $actor);
+        foreach (['Authorization', 'X-Mcp-Token', 'X-API-Token', 'X-SHD-Access-Exec-Context'] as $header) {
+            $catalogRequest->headers->remove($header);
+        }
+        foreach ([
+            'mcp_transport_authenticated', 'mcp_token_authenticated', 'mcp_access_exec_verified',
+            'mcp_access_exec_token', 'mcp_access_exec_claims', 'api_token_authenticated', 'api_token',
+            'vault_public_authenticated', 'vault_public_auth',
+        ] as $attribute) {
+            $catalogRequest->attributes->remove($attribute);
+        }
+        $catalogRequest->attributes->set('mcp_web_catalog_context', true);
+
+        return $catalogRequest;
+    }
+
     /** @return array{endpoints: int, modules: int} */
     public function countsForCurrentActor(Request $request, int $actorId, int $organizationId): array
     {
@@ -100,8 +120,11 @@ final class McpVisibleModulesReader
 
         $existingOrganizationId = (int) $request->attributes->get('mcp_token_organization_id', 0);
         abort_if($existingOrganizationId > 0 && $existingOrganizationId !== $organizationId, 403);
-        $modules = $this->visibleModules(app(GoMcpInternalClient::class)->allowedModules($actor, $request, [
+        $catalogRequest = self::webCatalogRequest($request, $actor);
+        $modules = $this->visibleModules(app(GoMcpInternalClient::class)->allowedModules($actor, $catalogRequest, [
             'organization_id' => $organizationId,
+            'transport' => 'web',
+            'prefer_rpc' => false,
         ]));
 
         // Both proposal endpoints use the same Proposal transport and organization module.

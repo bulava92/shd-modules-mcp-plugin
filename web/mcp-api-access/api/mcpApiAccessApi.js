@@ -265,8 +265,16 @@ export function createMcpApiAccessApi(options = {}) {
 			return requestJson(url, { method: 'GET', signal: opts.signal });
 		},
 
-		createToken(url, name) {
-			return requestJson(url, { method: 'POST', body: { name } });
+		fetchTokens(url, opts = {}) {
+			return requestJson(`${url}${String(url).includes('?') ? '&' : '?'}section=tokens`, { method: 'GET', signal: opts.signal });
+		},
+
+		fetchOauthPage(url, page, opts = {}) {
+			return requestJson(`${url}${String(url).includes('?') ? '&' : '?'}section=oauth&oauth_page=${page}`, { signal: opts.signal });
+		},
+
+		createToken(url, name, key) {
+			return requestJson(url, { method: 'POST', body: { name, idempotency_key: key } });
 		},
 
 		renameToken(templateUrl, tokenId, name) {
@@ -298,7 +306,7 @@ export function createMcpApiAccessApi(options = {}) {
 				method: 'POST',
 				body: {
 					action: String(action || ''),
-					token_id: Number(tokenId),
+					token_id: String(tokenId),
 				},
 			});
 		},

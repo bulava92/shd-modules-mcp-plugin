@@ -226,8 +226,8 @@ function mountSwagger() {
 			filter: false,
 			showExtensions: true,
 			showCommonExtensions: true,
-			tryItOutEnabled: true,
-			persistAuthorization: true,
+			tryItOutEnabled: false,
+			persistAuthorization: false,
 			onComplete() {
 				schemaStatus.value = 'ready';
 				applyCopyButtonIcons();
@@ -236,7 +236,6 @@ function mountSwagger() {
 				schemaStatus.value = 'error';
 			},
 		});
-		window.ui = swaggerInstance;
 	} catch {
 		schemaStatus.value = 'error';
 	}

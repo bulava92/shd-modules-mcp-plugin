@@ -4,7 +4,6 @@ namespace App\Http\Controllers\Mcp;
 
 use App\Http\Controllers\Controller;
 use App\Mcp\GoMcpInternalClient;
-use App\Models\Api\McpAccessToken;
 use App\Models\Api\McpOauthToken;
 use App\Models\Organizations\Organization;
 use App\Models\Users\ShdUser;
@@ -12,6 +11,7 @@ use App\Services\Access\AccessDecisionService;
 use App\Services\Access\AccessTokenLifecycleAdapter;
 use App\Services\Audit\SystemActivityLogService;
 use App\Services\Mcp\McpApiAccessBootstrapService;
+use App\Services\Mcp\McpVisibleModulesReader;
 use App\Services\Media\McpLogoDownloadService;
 use App\Services\Organizations\CurrentOrganizationResolver;
 use App\Services\Organizations\OrganizationModuleAccess;
@@ -23,6 +23,7 @@ use Illuminate\Http\Response;
 use Illuminate\Validation\ValidationException;
 use Laravel\Mcp\Enums\ProtocolVersion;
 use RuntimeException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Throwable;
 
 class McpAccessController extends Controller
@@ -74,7 +75,7 @@ class McpAccessController extends Controller
         'status-page' => 'Mcp_Module_StatusPage',
         'gitea' => 'SystemMap_Gitea',
         'zulip' => 'Common_Shared_846CF5E0B23D',
-        'grafana' => 'Common_Shared_D31DE6484761',
+        'dashboards' => 'Common_Shared_D31DE6484761',
         'projects-core' => 'Common_Projects',
         'files' => 'Section_Files',
         'services' => 'Common_Shared_8BB9E8B466FC',
@@ -96,17 +97,45 @@ class McpAccessController extends Controller
         'mail' => 'Mail_Title',
     ];
 
-    public function show(Request $request, GoMcpInternalClient $goMcp): JsonResponse|View
+    public function show(Request $request, GoMcpInternalClient $goMcp): JsonResponse|Response|View
     {
         $user = $this->userWithAccess($request, 'mcp.read');
         $wantsHtml = $this->wantsHtmlSurface($request);
+
+        if (! $wantsHtml && strtolower(trim((string) $request->query('section', ''))) === 'tokens') {
+            ['tokens' => $tokens, 'error' => $tokenError] = $this->loadTokensForUser((int) $user->id, $user, $request);
+
+            return response()->json([
+                'success' => $tokenError === null,
+                'tokens' => $tokens,
+                'tokens_error' => $tokenError,
+                ...($tokenError !== null ? ['error' => $tokenError] : []),
+            ], $tokenError['status'] ?? 200)->header('Cache-Control', 'no-store');
+        }
+
+        $organization = $this->requireOrganization($user, $request);
+        $page = max(1, min(1000000, (int) $request->query('oauth_page', 1)));
+        try {
+            $oauth = app(McpApiAccessBootstrapService::class)->oauthPage((int) $user->id, (int) $organization->getKey(), $page);
+        } catch (Throwable $exception) {
+            report($exception);
+            $oauth = ['oauth_page' => $page, 'oauth_error' => ['message' => tr('Common_ErrorLoading')]];
+        }
+        if (! $wantsHtml && $request->query('section') === 'oauth') {
+            return response()->json($oauth, isset($oauth['oauth_error']) ? 503 : 200)->header('Cache-Control', 'no-store');
+        }
+
         $canRunDiagnostics = $this->canAccess($user, 'auth-profile.transport.diagnostics', $request);
         $canManageTokens = $this->canAccess($user, 'mcp.manage', $request);
-        $organization = $this->requireOrganization($user, $request);
         $organizationId = (int) $organization->getKey();
-        $allowedModules = $goMcp->allowedModules($user, $request, ['organization_id' => $organizationId]);
+        $catalogRequest = McpVisibleModulesReader::webCatalogRequest($request, $user);
         try {
-            $capabilities = $this->capabilities($user, $request, $organizationId, $allowedModules, $goMcp);
+            $allowedModules = $goMcp->allowedModules($user, $catalogRequest, [
+                'organization_id' => $organizationId,
+                'transport' => 'web',
+                'prefer_rpc' => false,
+            ]);
+            $capabilities = $this->capabilities($user, $catalogRequest, $organizationId, $allowedModules, $goMcp);
         } catch (Throwable $exception) {
             report($exception);
 
@@ -116,14 +145,14 @@ class McpAccessController extends Controller
             ];
 
             if ($wantsHtml) {
-                return view('mcp.access', [
+                return response()->view('mcp.access', [
                     'mcpApiBootstrap' => app(McpApiAccessBootstrapService::class)->forMcpAccess(
                         $request,
                         $user,
                         null,
                         $errorPayload,
                     ),
-                ]);
+                ])->header('Cache-Control', 'no-store');
             }
 
             return response()->json([
@@ -131,6 +160,8 @@ class McpAccessController extends Controller
                 'error' => $errorPayload,
             ], 503)->header('Cache-Control', 'no-store');
         }
+
+        $tokenState = $this->loadTokensForUser((int) $user->id, $user, $request);
 
         $isDev = strcasecmp((string) $request->getHost(), (string) config('hosts.dev', 'dev-pm.shd.guru')) === 0
             || ($request->isFromTrustedProxy() && trim((string) $request->header('X-Forwarded-Prefix', '')) === '/dev');
@@ -144,7 +175,11 @@ class McpAccessController extends Controller
                 'create' => $canManageTokens,
                 'update' => $canManageTokens,
                 'revoke' => $canManageTokens,
+                'diagnostics' => $canRunDiagnostics,
             ],
+            ...$oauth,
+            'actor_id' => (int) $user->id,
+            'organization_id' => (int) $organization->getKey(),
             'endpoint' => $mcpPublicBase.'/mcp',
             'organization' => [
                 'name' => MailStyler::brandName(['user' => $user]),
@@ -159,22 +194,23 @@ class McpAccessController extends Controller
                 'authorization_server_metadata' => $mcpPublicBase.'/.well-known/oauth-authorization-server',
                 'protected_resource_metadata' => $mcpPublicBase.'/.well-known/oauth-protected-resource/mcp',
             ],
-            'tokens' => $this->tokensForUser((int) $user->id, $user, $request),
+            'tokens' => $tokenState['tokens'],
+            'tokens_error' => $tokenState['error'],
             'capabilities' => $capabilities,
             'diagnostics' => $canRunDiagnostics ? self::DIAGNOSTIC_ACTIONS : [],
         ];
 
         if ($wantsHtml) {
-            return view('mcp.access', [
+            return response()->view('mcp.access', [
                 'mcpApiBootstrap' => app(McpApiAccessBootstrapService::class)->forMcpAccess(
                     $request,
                     $user,
                     $payload,
                 ),
-            ]);
+            ])->header('Cache-Control', 'no-store');
         }
 
-        return response()->json($payload);
+        return response()->json($payload)->header('Cache-Control', 'no-store');
     }
 
     public function downloadLogo(Request $request, McpLogoDownloadService $logos): Response|JsonResponse
@@ -203,7 +239,7 @@ class McpAccessController extends Controller
             'renameTemplate' => route('mcp.access.tokens.rename', ['token' => '__TOKEN__']),
             'diagnosticsUrl' => route('mcp.access.diagnostics'),
             'revokeTemplate' => route('mcp.access.tokens.revoke', ['token' => '__TOKEN__']),
-        ]);
+        ])->header('Cache-Control', 'no-store');
     }
 
     public function createToken(Request $request): JsonResponse
@@ -230,9 +266,12 @@ class McpAccessController extends Controller
         $result = is_array($resp['result'] ?? null) ? $resp['result'] : [];
         $item = $this->formatAccessTokenView(is_array($result['token'] ?? null) ? $result['token'] : []);
         $plain = is_string($result['plain_secret'] ?? null) ? $result['plain_secret'] : '';
-        $this->activity()->log('mcp_token.create', ['target_type' => 'user', 'target_id' => (string) $user->id, 'target_label' => (string) $user->username, 'meta' => ['source' => 'mcp_access', 'token_id' => $item['id'], 'token_name' => $name]]);
+        $replayed = ($result['replayed'] ?? false) === true;
+        if (! $replayed) {
+            $this->activity()->log('mcp_token.create', ['target_type' => 'user', 'target_id' => (string) $user->id, 'target_label' => (string) $user->username, 'meta' => ['source' => 'mcp_access', 'token_id' => $item['id'], 'token_name' => $name]]);
+        }
 
-        return response()->json(['success' => true, 'message' => tr('Mcp_Token_Created'), 'token' => $plain, 'item' => $item]);
+        return response()->json(['success' => true, 'message' => tr($replayed ? 'Mcp_TokenIssueUncertain' : 'Mcp_Token_Created'), 'replayed' => $replayed, 'token' => $replayed ? null : $plain, 'item' => $item])->header('Cache-Control', 'no-store');
     }
 
     public function revokeToken(Request $request, int|string $token): JsonResponse
@@ -247,33 +286,41 @@ class McpAccessController extends Controller
         $item = $this->formatAccessTokenView(is_array($resp['token'] ?? null) ? $resp['token'] : []);
         $this->activity()->log('mcp_token.revoke', ['target_type' => 'user', 'target_id' => (string) $user->id, 'target_label' => (string) $user->username, 'meta' => ['source' => 'mcp_access', 'token_id' => $item['id'], 'token_name' => (string) $item['name']]]);
 
-        return response()->json(['success' => true, 'message' => tr('Mcp_Token_Revoked'), 'item' => $item]);
+        return response()->json(['success' => true, 'message' => tr('Mcp_Token_Revoked'), 'item' => $item])->header('Cache-Control', 'no-store');
     }
 
     public function revokeOauthConnection(Request $request, string $connection): JsonResponse
     {
         $user = $this->userWithAccess($request, 'mcp.manage');
         $organization = $this->requireOrganization($user, $request);
-        $clientId = trim((string) $request->input('client_id', ''));
-        if ($clientId === '' && preg_match('/\A[a-f0-9]{64}\z/D', $connection) === 1 && McpOauthToken::tableAvailable()) {
-            $matched = McpOauthToken::query()
-                ->where('user_id', (int) $user->id)
-                ->get(['client_id', 'resource'])
-                ->first(static fn (McpOauthToken $tok): bool => hash_equals(
-                    $connection,
-                    McpOauthToken::connectionKey((string) $tok->client_id, (string) $tok->resource),
-                ));
-            $clientId = $matched ? trim((string) $matched->client_id) : '';
-        }
-        $clientId = $clientId !== '' ? $clientId : trim($connection);
-        abort_if($clientId === '', 404);
-
+        abort_unless(preg_match('/\A[a-f0-9]{64}\z/D', $connection) === 1, 404);
+        // Same SHA-256(client_id + NUL + resource) key as McpOauthToken::connectionKey.
+        // This is the system OAuth database; a display label is never an identifier.
+        $row = McpOauthToken::query()->where('user_id', (int) $user->getKey())
+            ->where('organization_id', (int) $organization->getKey())
+            ->whereRaw('SHA2(CONCAT(client_id, CHAR(0), resource), 256) = ?', [$connection])
+            ->first(['client_id', 'resource']);
+        abort_unless($row instanceof McpOauthToken, 404);
+        $clientId = (string) $row->client_id;
+        $resource = (string) $row->resource;
         try {
-            $resp = app(AccessTokenLifecycleAdapter::class)->revokeOauthConnection($user, $organization, $clientId, $request);
+            $resp = app(AccessTokenLifecycleAdapter::class)->revokeOauthConnection(
+                user: $user, organization: $organization, clientId: $clientId, resource: $resource, request: $request,
+            );
         } catch (RuntimeException $e) {
             return $this->accessErrorResponse($e);
         }
-        $revokedCount = (int) ($resp['revoked_tokens'] ?? 0);
+        if (($resp['client_id'] ?? null) !== $clientId || ($resp['resource'] ?? null) !== $resource
+            || ! is_int($resp['revoked_tokens'] ?? null) || $resp['revoked_tokens'] < 0
+            || ! is_int($resp['consumed_codes'] ?? null) || $resp['consumed_codes'] < 0) {
+            return $this->accessErrorResponse(new RuntimeException(tr('Mcp_Diagnostics_InvalidResponse'), 503));
+        }
+        $revokedCount = $resp['revoked_tokens'];
+        $counts = ['key' => $connection, 'revoked_tokens' => $revokedCount, 'consumed_codes' => $resp['consumed_codes']];
+        if ($revokedCount + $resp['consumed_codes'] === 0) {
+            return response()->json(['success' => false, 'message' => tr('Mcp_OAuthNoChange'), ...$counts], 409)
+                ->header('Cache-Control', 'no-store');
+        }
         $this->activity()->log('mcp_oauth_connection.revoke', [
             'target_type' => 'user',
             'target_id' => (string) $user->id,
@@ -281,7 +328,7 @@ class McpAccessController extends Controller
             'meta' => ['source' => 'profile', 'connection_key' => $connection, 'client_id' => $clientId, 'token_count' => $revokedCount],
         ]);
 
-        return response()->json(['success' => true, 'message' => tr('Profile_McpOauth_Revoked')]);
+        return response()->json(['success' => true, 'message' => tr('Profile_McpOauth_Revoked'), ...$counts])->header('Cache-Control', 'no-store');
     }
 
     public function renameToken(Request $request, int|string $token): JsonResponse
@@ -314,39 +361,44 @@ class McpAccessController extends Controller
             'meta' => ['source' => 'profile', 'token_id' => $item['id'], 'token_name' => $name],
         ]);
 
-        return response()->json(['success' => true, 'message' => tr('Mcp_Token_Updated'), 'item' => $item]);
+        return response()->json(['success' => true, 'message' => tr('Mcp_Token_Updated'), 'item' => $item])->header('Cache-Control', 'no-store');
     }
 
     public function diagnostics(Request $request, GoMcpInternalClient $goMcp): JsonResponse
     {
         $user = $this->userWithAccess($request, 'mcp.read');
         abort_unless($this->canAccess($user, 'auth-profile.transport.diagnostics', $request), 403);
-        $data = $request->validate(['action' => ['required', 'string'], 'token_id' => ['required', 'integer', 'min:1']]);
+        $data = $request->validate(['action' => ['required', 'string'], 'token_id' => ['required', 'string', 'max:64']]);
         abort_unless(in_array($data['action'], self::DIAGNOSTIC_ACTIONS, true), 422);
-        $token = $this->ownsActiveToken((int) $user->id, (int) $data['token_id']);
-        $currentOrganizationId = app(CurrentOrganizationResolver::class)->currentOrganizationId($user, $request);
-        abort_unless($token instanceof McpAccessToken
-            && $currentOrganizationId !== null
-            && $currentOrganizationId > 0
-            && (int) $token->organization_id === $currentOrganizationId, 403);
+        $organization = $this->requireOrganization($user, $request);
+        try {
+            $view = app(AccessTokenLifecycleAdapter::class)->tokenUsage($user, $organization, $data['token_id'], $request)['token'] ?? [];
+        } catch (RuntimeException $e) {
+            return $this->accessErrorResponse($e);
+        }
+        abort_unless(($view['token_id'] ?? null) === $data['token_id'] && ($view['token_type'] ?? null) === 'mcp'
+            && ($view['status'] ?? null) === 'active' && (int) ($view['organization_id'] ?? 0) === (int) $organization->getKey(), 403);
         $started = hrtime(true);
 
         try {
-            $result = $goMcp->catalogDiagnostics($user, $data['action'], $request, [
-                'organization_id' => (int) $token->organization_id,
+            $diagnosticRequest = McpVisibleModulesReader::webCatalogRequest($request, $user);
+            $result = $goMcp->catalogDiagnostics($user, $data['action'], $diagnosticRequest, [
+                'organization_id' => (int) $organization->getKey(),
+                'transport' => 'web',
+                'prefer_rpc' => false,
             ]);
             $duration = (int) round((hrtime(true) - $started) / 1000000);
 
             return response()->json([
                 'success' => true,
-                'status' => 'ok',
+                'status' => 'internal_catalog_ok',
                 'diagnostic_scope' => 'internal_catalog',
                 'checks_external_ingress' => false,
                 'checks_tool_invocation' => false,
                 'duration_ms' => $duration,
                 'summary' => $this->diagnosticSummary($data['action'], $result),
                 'error' => null,
-            ]);
+            ])->header('Cache-Control', 'no-store');
         } catch (Throwable $exception) {
             report($exception);
             $duration = (int) round((hrtime(true) - $started) / 1000000);
@@ -360,7 +412,7 @@ class McpAccessController extends Controller
                 'duration_ms' => $duration,
                 'summary' => [],
                 'error' => tr('Mcp_Diagnostics_InvalidResponse'),
-            ], 500);
+            ], 500)->header('Cache-Control', 'no-store');
         } finally {
             OrganizationModuleAccess::forgetCache();
         }
@@ -399,11 +451,33 @@ class McpAccessController extends Controller
         );
     }
 
-    private function ownsActiveToken(int $userId, int $tokenId): ?McpAccessToken
+    private function loadTokensForUser(int $userId, ?ShdUser $user = null, ?Request $request = null): array
     {
-        return McpAccessToken::tableAvailable()
-            ? McpAccessToken::query()->mcp()->where('user_id', $userId)->whereNull('revoked_at')->find($tokenId)
-            : null;
+        try {
+            return ['tokens' => $this->tokensForUser($userId, $user, $request), 'error' => null];
+        } catch (Throwable $exception) {
+            report($exception);
+            $status = $exception instanceof HttpExceptionInterface ? $exception->getStatusCode() : (int) $exception->getCode();
+            $error = match (true) {
+                $status === 403 || str_contains($exception->getMessage(), 'token_operation_forbidden') => [
+                    'code' => 'mcp_tokens_forbidden', 'kind' => 'forbidden', 'status' => 403,
+                    'message' => (string) tr('Common_AccessDenied'), 'retryable' => false,
+                ],
+                $status === 401 => [
+                    'code' => 'mcp_tokens_unauthorized', 'kind' => 'unauthorized', 'status' => 401,
+                    'message' => (string) tr('Common_AccessDenied'), 'retryable' => false,
+                ],
+                default => [
+                    'code' => 'mcp_tokens_unavailable',
+                    'kind' => $status === 429 ? 'rate_limited' : 'service_unavailable',
+                    'status' => in_array($status, [429, 503, 504], true) ? $status : 503,
+                    'message' => (string) tr('Common_ErrorLoading'),
+                    'retryable' => true,
+                ],
+            };
+
+            return ['tokens' => [], 'error' => $error];
+        }
     }
 
     private function tokensForUser(int $userId, ?ShdUser $user = null, ?Request $request = null): array
@@ -424,10 +498,9 @@ class McpAccessController extends Controller
     private function formatAccessTokenView(array $view): array
     {
         $rawId = trim((string) ($view['token_id'] ?? ''));
-        $id = ctype_digit($rawId) ? (int) $rawId : $rawId;
 
         return [
-            'id' => $id,
+            'id' => $rawId,
             'token_id' => $rawId,
             'type' => (string) ($view['token_type'] ?? 'mcp'),
             'name' => (string) ($view['name'] ?? ''),
@@ -454,6 +527,9 @@ class McpAccessController extends Controller
     private function accessErrorResponse(RuntimeException $e): JsonResponse
     {
         $code = (int) $e->getCode();
+        if ($code === 0 && str_contains($e->getMessage(), 'token_operation_forbidden')) {
+            $code = 403;
+        }
         $status = in_array($code, [400, 401, 403, 404, 409, 422, 429, 503, 504], true) ? $code : 503;
 
         return response()->json(['success' => false, 'message' => $e->getMessage()], $status)
@@ -468,13 +544,13 @@ class McpAccessController extends Controller
         array $allowedModules,
         GoMcpInternalClient $goMcp,
     ): array {
-        $modules = app(\App\Services\Mcp\McpVisibleModulesReader::class)->visibleModules($allowedModules);
+        $modules = app(McpVisibleModulesReader::class)->visibleModules($allowedModules);
         if (in_array('proposal', $modules, true)) {
             $modules = array_values(array_filter($modules, static fn (string $module): bool => $module !== 'proposals'));
         }
         $groups = array_fill_keys([...$modules, 'shared'], []);
         $moduleCapabilities = array_fill_keys([...$modules, 'shared'], []);
-        $opts = ['organization_id' => $organizationId];
+        $opts = ['organization_id' => $organizationId, 'transport' => 'web', 'prefer_rpc' => false];
         $tools = $goMcp->toolsList($user, $request, $opts);
 
         foreach ($tools as $tool) {

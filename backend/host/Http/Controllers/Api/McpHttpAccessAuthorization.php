@@ -25,6 +25,25 @@ use App\Services\Services\ServicesAccessService;
 
 trait McpHttpAccessAuthorization
 {
+    private function mcpAccessTransport(): string
+    {
+        $attrs = request()->attributes;
+
+        return $attrs->get('mcp_web_catalog_context') === true
+            && $attrs->get('mcp_transport_authenticated') !== true
+            && $attrs->get('mcp_token_authenticated') !== true
+            && $attrs->get('mcp_access_exec_verified') !== true
+            ? 'web'
+            : 'mcp';
+    }
+
+    private function mcpAccessContext(array $extra = []): array
+    {
+        $transport = $this->mcpAccessTransport();
+
+        return [...$extra, 'transport' => $transport, 'request' => request(), 'transport_authenticated' => $transport === 'mcp'];
+    }
+
     private function userCanReadMcp(
         ?ShdUser $user,
         string $module = '',
@@ -88,15 +107,20 @@ trait McpHttpAccessAuthorization
             return true;
         }
 
+        if (! $panelModuleRequest && $this->mcpAccessTransport() === 'web') {
+            $mcpOrganization = $organizationId > 0
+                ? app(CurrentOrganizationResolver::class)->organizationById($organizationId)
+                : app(CurrentOrganizationResolver::class)->currentOrganization($user, request());
+            if (! $mcpOrganization || ! app(OrganizationModuleAccess::class)->isEnabled($mcpOrganization, 'mcp')) {
+                return false;
+            }
+        }
+
         if (! $panelModuleRequest && ! app(AccessDecisionService::class)->allows(
             $user,
             $transportOperation,
             null,
-            [
-                'transport' => 'mcp',
-                'request' => request(),
-                'transport_authenticated' => true,
-            ],
+            $this->mcpAccessContext(),
         )) {
             return false;
         }
@@ -173,9 +197,7 @@ trait McpHttpAccessAuthorization
             if ($scopeProbe && $access === 'read') {
                 $organization = app(CurrentOrganizationResolver::class)->currentOrganization($user, request());
                 return $this->mcpCanonicalOperationAllowed($user, 'files.read', null, true)
-                    || ($organization instanceof Organization && $user->hasOrganizationCapability('files.read', $organization, null, [
-                        'request' => request(), 'transport' => 'mcp', 'transport_authenticated' => true, 'scope_probe' => false,
-                    ]));
+                    || ($organization instanceof Organization && $user->hasOrganizationCapability('files.read', $organization, null, $this->mcpAccessContext(['scope_probe' => false])));
             }
 
             return app(FilesAccessService::class)->canAccessFilesTransportForUser($user, $access, $subject);
@@ -220,13 +242,7 @@ trait McpHttpAccessAuthorization
                     $user,
                     $operation,
                     null,
-                    [
-                        'organization' => $organization,
-                        'transport' => 'mcp',
-                        'request' => request(),
-                        'transport_authenticated' => true,
-                        'scope_probe' => $scopeProbe,
-                    ],
+                    $this->mcpAccessContext(['organization' => $organization, 'scope_probe' => $scopeProbe]),
                 )) {
                     return true;
                 }
@@ -238,13 +254,7 @@ trait McpHttpAccessAuthorization
                         $user,
                         $operation,
                         $candidate,
-                        [
-                            'organization' => $candidate,
-                            'transport' => 'mcp',
-                            'request' => request(),
-                            'transport_authenticated' => true,
-                            'scope_probe' => $scopeProbe,
-                        ],
+                        $this->mcpAccessContext(['organization' => $candidate, 'scope_probe' => $scopeProbe]),
                     )) {
                         return true;
                     }
@@ -276,12 +286,7 @@ trait McpHttpAccessAuthorization
                 $user,
                 $operation,
                 $subject ?? $organization,
-                [
-                    'organization' => $organization,
-                    'transport' => 'mcp',
-                    'request' => request(),
-                    'transport_authenticated' => true,
-                ],
+                $this->mcpAccessContext(['organization' => $organization]),
             );
         }
 
@@ -313,8 +318,8 @@ trait McpHttpAccessAuthorization
             ['homekit', 'edit'] => 'homekit.manage',
             ['home-app', 'read'] => 'home-app.read',
             ['home-app', 'edit'] => 'home-app.manage',
-            ['grafana', 'read'] => 'grafana.read',
-            ['grafana', 'edit'] => 'grafana.manage',
+            ['dashboards', 'read'] => 'dashboards.read',
+            ['dashboards', 'edit'] => 'dashboards.manage',
             ['voice-agent', 'read'] => 'voice-agent.read',
             ['voice-agent', 'edit'] => 'voice-agent.manage',
             ['gitea', 'read'] => 'gitea.read',
@@ -357,7 +362,7 @@ trait McpHttpAccessAuthorization
 
     private function mcpGenericProjectSubject(string $module, array $scope): mixed
     {
-        if (! in_array($module, ['agents', 'controller-integrations', 'alice', 'stations', 'homekit', 'home-app', 'grafana', 'voice-agent', 'scheme-editor-v2', 'logical-schemes', 'panel-visualization', 'projects-core', 'project-client-cabinet'], true)) {
+        if (! in_array($module, ['agents', 'controller-integrations', 'alice', 'stations', 'homekit', 'home-app', 'dashboards', 'voice-agent', 'scheme-editor-v2', 'logical-schemes', 'panel-visualization', 'projects-core', 'project-client-cabinet'], true)) {
             return null;
         }
 
@@ -577,12 +582,7 @@ trait McpHttpAccessAuthorization
                 $user,
                 $operation,
                 $subject,
-                [
-                    'organization' => $organization,
-                    'transport' => 'mcp',
-                    'request' => request(),
-                    'transport_authenticated' => true,
-                ],
+                $this->mcpAccessContext(['organization' => $organization]),
             )) {
                 return true;
             }
@@ -816,7 +816,7 @@ trait McpHttpAccessAuthorization
             },
             'alice' => 'integrations.alice',
             'stations' => 'integrations.stations',
-            'grafana' => 'integrations.grafana',
+            'dashboards' => 'integrations.dashboards',
             'homekit' => 'integrations.homekit',
             'home-app' => 'integrations.home_app',
             'voice-agent' => 'integrations.voice_agent',
@@ -825,7 +825,7 @@ trait McpHttpAccessAuthorization
                 str_contains($tool, 'voice_agent'), str_contains($tool, 'voice-agent') => 'integrations.voice_agent',
                 str_contains($tool, 'alice') => 'integrations.alice',
                 str_contains($tool, 'stations') => 'integrations.stations',
-                str_contains($tool, 'grafana') => 'integrations.grafana',
+                str_contains($tool, 'dashboards') => 'integrations.dashboards',
                 str_contains($tool, 'homekit') => 'integrations.homekit',
                 str_contains($tool, 'home_app'), str_contains($tool, 'home-app') => 'integrations.home_app',
                 str_contains($tool, 'wb_rule') => 'integrations.controller_rules',
@@ -847,11 +847,7 @@ trait McpHttpAccessAuthorization
             $user,
             $candidate,
             ['function_id' => 'agents.controller_settings', 'operation_class' => 'read'],
-            [
-                'transport' => 'mcp',
-                'request' => request(),
-                'transport_authenticated' => true,
-            ],
+            $this->mcpAccessContext(),
         );
         if (is_array($ownerScope) && in_array((string) ($ownerScope['reason_code'] ?? ''), [
             'project_owner',
