@@ -1,7 +1,7 @@
 schema_version: 1
 id: shd-modules-mcp-plugin
-title: MCP Plugin
-group: site
+title: MCP-плагин
+group: web_module
 adapter: static_site
 include_in_full: true
 requires_checked_ref: false
