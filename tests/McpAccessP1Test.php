@@ -21,6 +21,10 @@ use Mockery;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Tests\TestCase;
 
+require_once __DIR__.'/../backend/host/Services/Mcp/McpVisibleModulesReader.php';
+require_once __DIR__.'/../backend/host/Services/Mcp/McpApiAccessBootstrapService.php';
+require_once __DIR__.'/../backend/host/Http/Controllers/Mcp/McpAccessController.php';
+
 final class McpAccessP1Test extends TestCase
 {
     private ShdUser $actor;
