@@ -5,13 +5,24 @@
 		<meta name="viewport" content="width=device-width,initial-scale=1">
 		<meta name="csp-nonce" content="{{ csp_nonce() }}">
 		<title>{{ e(tr('Mcp_OAuth_ConsentTitle')) }}</title>
-		<x-theme-bootstrap />
+		@if(!app()->isProduction())
+		<script src="{{ asset_ver('js/core/theme_bootstrap.js') }}"></script>
+		@else
+		<script src="{{ asset_ver('js/build/theme_bootstrap.bundle.obf.js') }}"></script>
+		@endif
+		<link rel="stylesheet" href="{{ asset_ver('css/components/tokens.css') }}">
 		<link rel="stylesheet" href="{{ asset_ver('css/base.css') }}">
 		<link rel="stylesheet" href="{{ asset_ver('css/components/buttons.css') }}">
 		<link rel="stylesheet" href="{{ asset_ver('css/pages/profile.css') }}">
 		<link rel="stylesheet" href="{{ asset_ver('css/pages/auth_shared.css') }}">
 		<link rel="stylesheet" href="{{ asset_ver('css/pages/login.css') }}">
 		<link rel="stylesheet" href="{{ asset_ver('css/pages/mcp_oauth_consent.css') }}">
+		@if(!app()->isProduction())
+		<script src="{{ asset_ver('js/shd_svg_icon_markup.js') }}" defer></script>
+		<script src="{{ asset_ver('js/shd_svg_icons.js') }}" defer></script>
+		@else
+		<script src="{{ asset_ver('js/build/shd_svg_icons.bundle.obf.js') }}" defer></script>
+		@endif
 	</head>
 	<body class="login-page mcp-oauth-page">
 		<div class="page-center">
@@ -29,6 +40,7 @@
 					@endforeach
 
 					<div class="auth-card__head">
+						<span class="auth-card__icon" aria-hidden="true"><span data-svg-icon="lock" data-svg-size="sm"></span></span>
 						<div class="auth-card__title-wrap">
 							<h1 class="auth-title">{{ e(tr('Mcp_OAuth_ConsentTitle')) }}</h1>
 							<p class="auth-card__subtitle">{{ e(tr('Mcp_OAuth_ConsentPrompt')) }}</p>
@@ -78,8 +90,14 @@
 						</dl>
 
 						<div class="auth-actions-main">
-							<button type="submit" class="pb-btn pb-btn--ghost auth-action" name="approval" value="cancel">{{ e(tr('Mcp_OAuth_Cancel')) }}</button>
-							<button type="submit" class="pb-btn auth-action" name="approval" value="approve">{{ e(tr('Common_Confirm')) }}</button>
+							<button type="submit" class="pb-btn pb-btn--ghost auth-action" name="approval" value="cancel">
+								<span data-svg-icon="close" data-svg-size="sm"></span>
+								{{ e(tr('Mcp_OAuth_Cancel')) }}
+							</button>
+							<button type="submit" class="pb-btn auth-action auth-code-action-primary" name="approval" value="approve">
+								<span data-svg-icon="check" data-svg-size="sm"></span>
+								{{ e(tr('Common_Confirm')) }}
+							</button>
 						</div>
 					</div>
 				</form>

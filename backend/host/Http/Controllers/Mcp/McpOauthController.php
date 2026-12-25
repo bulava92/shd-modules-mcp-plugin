@@ -244,8 +244,20 @@ class McpOauthController extends Controller
     private function clientName(string $clientId): string
     {
         $client = McpOauthClient::query()->where('client_id', $clientId)->first();
+        $name = trim((string) ($client?->client_name ?? ''));
+        if ($name !== '') {
+            return $name;
+        }
 
-        return trim((string) ($client?->client_name ?? '')) ?: $clientId;
+        if ($this->isChatGptClientMetadataUrl($clientId)) {
+            $metadata = $this->clientMetadata($clientId);
+            $metaName = trim((string) ($metadata['client_name'] ?? ''));
+            if ($metaName !== '') {
+                return $metaName;
+            }
+        }
+
+        return $clientId;
     }
 
     private function assertRequestedScope(string $clientId, string $scope): void
