@@ -24,7 +24,7 @@
       chooseAction: 'Выберите действие',
       selectRecord: 'Сначала выберите запись.',
       submit: 'Сохранить',
-      cancel: 'Отмена',
+      cancel: 'Закрыть форму',
       retry: 'Повторить',
       findResult: 'Найти результат',
       createAnother: 'Создать ещё',
@@ -58,13 +58,17 @@
       storageUnavailable: 'Не удалось сохранить ключ намерения в хранилище вкладки. Освободите sessionStorage и повторите отправку.',
       storageReadUnavailable: 'Не удалось проверить сохранённое намерение в хранилище вкладки. Повторите проверку после восстановления доступа или явно начните новое намерение.',
       retryRecovery: 'Проверить хранилище',
+      acceptedPending: 'Операция принята в работу и ожидает завершения. Не отправляйте повторно — проверьте статус по ID.',
+      partialOutcome: 'Операция выполнена частично. Проверьте детали результата.',
+      unconfirmedSuccess: 'Ответ сервера не содержит подтверждения результата (ID или квитанции). Проверьте результат у владельца.',
+      targetMismatch: 'Ответ сервера относится к другой цели. Сверьте данные перед повторной отправкой.',
     },
     en: {
       actions: 'Actions',
       chooseAction: 'Choose an action',
       selectRecord: 'Select a record first.',
       submit: 'Save',
-      cancel: 'Cancel',
+      cancel: 'Close form',
       retry: 'Retry',
       findResult: 'Find result',
       createAnother: 'Create another',
@@ -98,6 +102,10 @@
       storageUnavailable: 'Could not persist the intent key in tab storage. Free up sessionStorage and try again.',
       storageReadUnavailable: 'Could not read saved intent state from tab storage. Retry recovery once storage is readable or explicitly start a new intent.',
       retryRecovery: 'Retry recovery',
+      acceptedPending: 'Operation accepted and pending completion. Do not resubmit — check status by ID.',
+      partialOutcome: 'Operation completed partially. Review result details.',
+      unconfirmedSuccess: 'Server response did not include a verifiable result (ID or receipt). Verify owner state before retrying.',
+      targetMismatch: 'Server response refers to a different target. Verify state before retrying.',
     },
   };
 
@@ -163,11 +171,21 @@
     return out;
   }
 
+  function shortNonSecretTag(str) {
+    var h = 2166136261;
+    for (var i = 0; i < str.length; i += 1) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return '#redacted:' + str.length + ':' + ((h >>> 0).toString(16));
+  }
+
   function fingerprintArgs(args, keyName) {
     var copyArgs = {};
     Object.keys(args || {}).forEach(function (key) {
       if (key === keyName) return;
-      if (args[key] !== undefined) copyArgs[key] = args[key];
+      if (args[key] === undefined) return;
+      copyArgs[key] = isSensitiveFieldName(key) ? shortNonSecretTag(String(args[key])) : args[key];
     });
     return JSON.stringify(canonicalValue(copyArgs));
   }
@@ -198,7 +216,7 @@
       }
     }
     if (object(args)) {
-      var candidateKeys = ['entity_id', 'record_id', 'target_id', 'task_id', 'document_id', 'contract_id', 'booking_id', 'deal_id', 'lead_id', 'proposal_id', 'estimate_id', 'project_id', 'id'];
+      var candidateKeys = ['entity_id', 'record_id', 'target_id', 'task_id', 'document_id', 'contract_id', 'booking_id', 'deal_id', 'lead_id', 'proposal_id', 'estimate_id', 'project_id', 'project_code', 'code', 'id'];
       for (var j = 0; j < candidateKeys.length; j += 1) {
         var key = candidateKeys[j];
         if (args[key] !== undefined && args[key] !== null && String(args[key]).trim() !== '') {
@@ -206,8 +224,9 @@
         }
       }
     }
-    if (state.selected && state.selected.id !== undefined && state.selected.id !== null && String(state.selected.id).trim() !== '') {
-      return String(state.selected.id);
+    var selId = selectedRecordId(state.selected);
+    if (selId) {
+      return selId;
     }
     return null;
   }
@@ -224,9 +243,60 @@
     return null;
   }
 
+  function currentOrganizationId() {
+    var w = state.widget || {};
+    var org = w.organization_id || (w.context && w.context.organization_id)
+      || (w.sourceArgs && w.sourceArgs.organization_id)
+      || (w.listArgs && w.listArgs.organization_id);
+    return org !== undefined && org !== null && String(org).trim() !== '' ? String(org).trim() : '';
+  }
+
+  function currentActorId() {
+    var w = state.widget || {};
+    var actor = w.actor_id || (w.context && w.context.actor_id);
+    return actor !== undefined && actor !== null && String(actor).trim() !== '' ? String(actor).trim() : '';
+  }
+
+  function selectedRecordId(record) {
+    var item = record || state.selected;
+    if (!object(item)) return '';
+    return text(item.id || item.code || item.project_code || item.key || item.number).trim();
+  }
+
+  function isSensitiveFieldName(name) {
+    return /password|secret|totp|private_key|api_key|passphrase|access_token|refresh_token|bearer|attachment_content|file_content|one_time_url|signed_url/i.test(String(name || ''));
+  }
+
+  function redactSensitiveObject(obj, tracker) {
+    if (Array.isArray(obj)) return obj.map(function (v) { return redactSensitiveObject(v, tracker); });
+    if (!object(obj)) return obj;
+    var out = {};
+    Object.keys(obj).forEach(function (k) {
+      if (isSensitiveFieldName(k)) {
+        if (tracker) tracker.redacted = true;
+        return;
+      }
+      out[k] = redactSensitiveObject(obj[k], tracker);
+    });
+    return out;
+  }
+
+  function sanitizeIntentForStorage(intent) {
+    var copyIntent = cloneValue(intent);
+    if (!object(copyIntent)) return copyIntent;
+    var argsTracker = { redacted: false };
+    if (object(copyIntent.draftValues)) copyIntent.draftValues = redactSensitiveObject(copyIntent.draftValues);
+    if (object(copyIntent.args)) copyIntent.args = redactSensitiveObject(copyIntent.args, argsTracker);
+    if (argsTracker.redacted) copyIntent.argsRedacted = true;
+    return copyIntent;
+  }
+
   function storageKey(actionId) {
     var widgetId = String((state.widget && (state.widget.id || state.widget.module || state.widget.name)) || 'default');
-    return 'shd-widget-intent:' + widgetId + ':' + String(actionId || '');
+    var orgId = currentOrganizationId();
+    var actorId = currentActorId();
+    var suffix = (orgId ? (':org=' + orgId) : '') + (actorId ? (':actor=' + actorId) : '');
+    return 'shd-widget-intent:' + widgetId + ':' + String(actionId || '') + suffix;
   }
 
   function persistIntent(intent) {
@@ -235,7 +305,7 @@
     intentsByAction.set(key, cloneValue(intent));
     try {
       if (typeof window === 'undefined' || !window.sessionStorage) return false;
-      var serialized = JSON.stringify(intent);
+      var serialized = JSON.stringify(sanitizeIntentForStorage(intent));
       window.sessionStorage.setItem(key, serialized);
       var verifiedRaw = window.sessionStorage.getItem(key);
       if (!verifiedRaw) return false;
@@ -336,11 +406,20 @@
     return object(meta.widget) ? meta.widget : {};
   }
 
+  function hasRecordCollection(value) {
+    var payload = normalize(value) || {};
+    if (Array.isArray(payload.data) || Array.isArray(payload.items) || Array.isArray(payload.projects)) return true;
+    var d = payload.data;
+    return Boolean(d && typeof d === 'object' && (Array.isArray(d.projects) || Array.isArray(d.items) || Array.isArray(d.data) || Array.isArray(d.results)));
+  }
+
   function recordsFrom(value) {
     var payload = normalize(value) || {};
     var data = Array.isArray(payload.items) ? payload.items : payload.projects;
     if (!Array.isArray(data)) data = payload.data;
-    if (data && !Array.isArray(data) && Array.isArray(data.data)) data = data.data;
+    for (var depth = 0; depth < 3 && data && !Array.isArray(data) && typeof data === 'object'; depth += 1) {
+      data = data.projects || data.items || data.data || data.results;
+    }
     return Array.isArray(data) ? data.filter(function (item) { return object(item); }) : [];
   }
 
@@ -417,8 +496,27 @@
   function request(method, params) {
     var openai = typeof window !== 'undefined' ? window.openai : undefined;
     if (method === 'tools/call' && openai && typeof openai.callTool === 'function') {
-      return Promise.resolve().then(function () {
-        return openai.callTool(params.name, params.arguments || {});
+      var timeoutMs = requestTimeoutMs();
+      return new Promise(function (resolve, reject) {
+        var settled = false;
+        var timer = window.setTimeout(function () {
+          if (settled) return;
+          settled = true;
+          reject(taggedError(t('requestTimeout'), 'uncertain', 'request_timeout'));
+        }, timeoutMs);
+        Promise.resolve().then(function () {
+          return openai.callTool(params.name, params.arguments || {});
+        }).then(function (res) {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          resolve(res);
+        }).catch(function (err) {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          reject(err);
+        });
       });
     }
     if (!parentOrigin) return Promise.reject(taggedError(t('uncertainOutcome'), 'uncertain', 'parent_origin_unavailable'));
@@ -474,21 +572,62 @@
     return 'uncertain';
   }
 
+  function extractMetaError(value, payload) {
+    var candidates = [
+      value && value._meta && value._meta['com.shd.error'],
+      payload && payload._meta && payload._meta['com.shd.error'],
+      value && value.meta && value.meta['com.shd.error'],
+      payload && payload.meta && payload.meta['com.shd.error'],
+    ];
+    for (var i = 0; i < candidates.length; i += 1) {
+      if (candidates[i]) return candidates[i];
+    }
+    return null;
+  }
+
   function unwrap(value) {
     var payload = normalize(value);
-    var isErr = Boolean((value && value.isError) || (payload && (payload.ok === false || payload.error)));
+    var metaErr = extractMetaError(value, payload);
+    var isErr = Boolean(metaErr || (value && value.isError) || (payload && (payload.ok === false || payload.error)));
     if (isErr) {
+      var metaErrObj = object(metaErr) ? metaErr : null;
       var errObj = payload && object(payload.error) ? payload.error : null;
-      var rawMessage = (errObj && errObj.message)
+      var rawMessage = (metaErrObj && (metaErrObj.message || metaErrObj.detail))
+        || (typeof metaErr === 'string' ? metaErr : '')
+        || (errObj && errObj.message)
         || (payload && typeof payload.message === 'string' ? payload.message : '')
         || (payload && payload.error ? text(payload.error) : '')
         || t('failure');
-      var code = (errObj && errObj.code) || (payload && (payload.error_code || (typeof payload.error === 'string' ? payload.error : ''))) || '';
-      var status = payload && (payload.status || payload.status_code || payload.http_status || 0);
-      var outcome = classifyError({ shdCode: code, shdStatus: status, message: rawMessage }, payload);
-      throw taggedError(rawMessage, outcome, code, status, payload);
+      var code = (metaErrObj && (metaErrObj.code || metaErrObj.error_code || metaErrObj.type))
+        || (errObj && errObj.code)
+        || (payload && (payload.error_code || (typeof payload.error === 'string' ? payload.error : '')))
+        || '';
+      var status = (metaErrObj && (metaErrObj.http_status || metaErrObj.status || metaErrObj.status_code))
+        || (payload && (payload.status || payload.status_code || payload.http_status))
+        || 0;
+      var outcome = classifyError({ shdCode: code, shdStatus: status, message: rawMessage }, metaErrObj || payload);
+      throw taggedError(rawMessage, outcome, code, status, metaErrObj || payload);
     }
     return payload || value;
+  }
+
+  function detectAsyncOutcome(payload) {
+    if (!object(payload)) return null;
+    var r = object(payload.owner_receipt) ? payload.owner_receipt : (object(payload.receipt) ? payload.receipt : {});
+    var data = object(payload.data) ? payload.data : {};
+    var httpStatus = Number(payload.http_status || r.http_status || 0);
+    var statusVal = String(r.status || payload.status || data.status || payload.state || data.state || '').toLowerCase().trim();
+    if (statusVal === 'partial') return 'partial';
+    if (
+      httpStatus === 202
+      || payload.execution_started === false
+      || data.execution_started === false
+      || r.execution_started === false
+      || /^(queued|running|pending|admitted|accepted|async_accepted_pending)$/.test(statusVal)
+    ) {
+      return 'accepted';
+    }
+    return null;
   }
 
   function extractReceipt(payload, intent) {
@@ -498,10 +637,14 @@
       : (object(payload.receipt) ? payload.receipt : {});
     var data = object(payload.data) ? payload.data : {};
     var meta = object(payload.meta) ? payload.meta : {};
+    var nestedRequest = object(data.request) ? data.request : (object(payload.request) ? payload.request : {});
 
-    var owner = r.owner_module || r.owner || payload.owner_module || payload.owner || meta.owner_module || (intent && intent.tool) || null;
-    var resultId = r.result_id || r.entity_id || payload.result_id || data.id || data.entity_id || payload.id || null;
-    var version = r.source_version || r.version || r.revision || payload.source_version || payload.version
+    var serverOwner = r.owner_module || r.owner || payload.owner_module || payload.owner || meta.owner_module || null;
+    var resultId = r.result_id || r.entity_id || r.job_id || r.batch_id || r.operation_id
+      || payload.result_id || payload.entity_id || payload.job_id || payload.batch_id || payload.operation_id
+      || data.id || data.entity_id || data.code || data.project_code || data.job_id || data.batch_id || nestedRequest.id
+      || payload.id || null;
+    var version = r.source_version || r.version || r.revision || payload.source_version || payload.version || payload.revision
       || data.version || data.revision || data.updated_at || payload.updated_at || null;
     var rawDeliveries = Array.isArray(r.deliveries)
       ? r.deliveries
@@ -513,14 +656,19 @@
         state: item.state || item.status || 'unknown',
       };
     });
-    var key = r.idempotency_key || r.intent_id || (intent && intent.idempotencyKey) || null;
-    if (!owner && !resultId && !version && !deliveries.length && !key) return null;
+    var serverKey = r.idempotency_key || r.intent_id || payload.idempotency_key || null;
+    var replayed = Boolean(payload.replayed || payload.idempotent_replay || meta.idempotent_replay || r.replayed);
+    var hasServerEvidence = Boolean(serverOwner || resultId !== null || version !== null || deliveries.length || serverKey || replayed);
+    if (!hasServerEvidence) return null;
+    var owner = serverOwner || (intent && intent.tool) || null;
+    var key = serverKey || (intent && intent.idempotencyKey) || null;
     return {
       owner: owner ? String(owner) : null,
       resultId: resultId !== null && resultId !== undefined ? String(resultId) : null,
       version: version !== null && version !== undefined ? String(version) : null,
       key: key ? String(key) : null,
-      replayed: Boolean(payload.replayed || meta.idempotent_replay || r.replayed),
+      status: String(r.status || payload.status || data.status || '').toLowerCase().trim() || null,
+      replayed: replayed,
       deliveries: deliveries,
     };
   }
@@ -744,7 +892,8 @@
       elements.checkStorage.textContent = t('retryRecovery');
       elements.checkStorage.disabled = state.busy;
     }
-    elements.retry.hidden = !isUncertain || hasRecoveryReadError;
+    var canRetry = Boolean(isUncertain && !hasRecoveryReadError && activeIntent && activeIntent.idempotencyKey && !activeIntent.argsRedacted);
+    elements.retry.hidden = !canRetry;
     elements.retry.textContent = t('retry');
     elements.lookup.hidden = !isUncertain || hasRecoveryReadError;
     elements.newIntent.hidden = !(hasFinishedOrFailed || hasRecoveryReadError);
@@ -957,8 +1106,17 @@
         setStatus('', '');
         return null;
       }
+      if (!active.idempotencyKey || active.argsRedacted) {
+        setStatus(t('uncertainOutcome'), 'uncertain');
+        return null;
+      }
       if (!hadLoadedUncertain) {
         setStatus(t('uncertainOutcome'), 'uncertain');
+        return null;
+      }
+      var curSelectedId = selectedRecordId();
+      if (hasTargets(action) && active.targetId && curSelectedId && String(active.targetId).toLowerCase() !== curSelectedId.toLowerCase()) {
+        setStatus(t('targetMismatch'), 'uncertain');
         return null;
       }
       return active;
@@ -1066,15 +1224,55 @@
     renderReceipt();
 
     request('tools/call', { name: intent.tool, arguments: cloneValue(intent.args) }).then(function (result) {
+      if (activeInFlight.get(action.id) !== requestToken) return;
       var payload = unwrap(result);
+      var asyncOutcome = detectAsyncOutcome(payload);
+      var rec = extractReceipt(payload, intent);
+      if (asyncOutcome === 'accepted') {
+        intent.outcome = 'accepted';
+        intent.receipt = rec;
+        clearPersistedIntent(action.id);
+        setStatus(t('acceptedPending'), 'uncertain');
+        renderReceipt();
+        return;
+      }
+      if (asyncOutcome === 'partial') {
+        intent.outcome = 'partial';
+        intent.receipt = rec;
+        clearPersistedIntent(action.id);
+        setStatus(t('partialOutcome'), 'uncertain');
+        renderReceipt();
+        return;
+      }
+      if (hasTargets(action) && intent.targetId && rec && rec.resultId && String(rec.resultId).toLowerCase() !== String(intent.targetId).toLowerCase()) {
+        intent.outcome = 'uncertain';
+        intent.receipt = rec;
+        intent.errorCode = 'target_mismatch';
+        intent.errorMessage = t('targetMismatch');
+        persistIntent(intent);
+        setStatus(t('targetMismatch'), 'uncertain');
+        renderReceipt();
+        return;
+      }
+      var explicitBoolSuccess = Boolean(object(payload) && payload.ok === true && (payload.deleted === true || payload.updated === true || payload.created === true || payload.archived === true));
+      if (!rec && !explicitBoolSuccess) {
+        intent.outcome = 'uncertain';
+        intent.errorCode = 'unconfirmed_result';
+        intent.errorMessage = t('unconfirmedSuccess');
+        persistIntent(intent);
+        setStatus(t('unconfirmedSuccess'), 'uncertain');
+        renderReceipt();
+        return;
+      }
       intent.outcome = 'succeeded';
-      intent.receipt = extractReceipt(payload, intent);
+      intent.receipt = rec;
       clearPersistedIntent(action.id);
       setStatus(t('success'), 'success');
       renderReceipt();
       var refresh = document.getElementById('refresh');
       if (refresh && typeof refresh.click === 'function') window.setTimeout(function () { refresh.click(); }, 250);
     }).catch(function (error) {
+      if (activeInFlight.get(action.id) !== requestToken) return;
       var outcome = classifyError(error, error && error.shdPayload);
       intent.outcome = outcome;
       intent.errorCode = (error && error.shdCode) || outcome;
@@ -1089,9 +1287,9 @@
     }).finally(function () {
       if (activeInFlight.get(action.id) === requestToken) {
         activeInFlight.delete(action.id);
+        state.busy = false;
+        syncButtons();
       }
-      state.busy = false;
-      syncButtons();
     });
   }
 
@@ -1121,10 +1319,18 @@
       setStatus(t('checkingResult'), '');
       request('tools/call', { name: receiptTool, arguments: buildLookupArguments(action, intent) }).then(function (result) {
         var payload = unwrap(result);
-        var found = Boolean(payload && payload.found !== false && (payload.receipt || payload.owner_receipt || payload.data || payload.result_id || payload.id));
-        if (found) {
+        var rec = extractReceipt(payload, intent);
+        var asyncOutcome = detectAsyncOutcome(payload);
+        var found = Boolean(payload && payload.found !== false && rec && rec.status !== 'not_found');
+        if (found && asyncOutcome === 'accepted') {
+          intent.outcome = 'accepted';
+          intent.receipt = rec;
+          clearPersistedIntent(action.id);
+          setStatus(t('acceptedPending'), 'uncertain');
+          renderReceipt();
+        } else if (found) {
           intent.outcome = 'succeeded';
-          intent.receipt = extractReceipt(payload, intent);
+          intent.receipt = rec;
           clearPersistedIntent(action.id);
           setStatus(t('resultFound'), 'success');
           renderReceipt();
@@ -1178,44 +1384,44 @@
 
   function recordFromNode(node) {
     var data = node && node.dataset ? node.dataset : {};
-    var recordId = String(data.shdRecordId || '').toLowerCase();
-    if (recordId) {
-      var exact = state.records.find(function (item) {
-        return text(item.id || item.code || item.key || item.number).toLowerCase() === recordId;
-      });
-      if (exact) return exact;
-    }
-    var recordTitle = String(data.shdRecordTitle || '').toLowerCase();
-    if (recordTitle) {
-      var titled = state.records.find(function (item) {
-        return text(item.title || item.name || item.display_name || item.number).toLowerCase() === recordTitle;
-      });
-      if (titled) return titled;
-    }
-    var ariaLabel = node && node.getAttribute ? String(node.getAttribute('aria-label') || '').toLowerCase() : '';
+    var recordId = String(data.shdRecordId || '').trim().toLowerCase();
+    if (!recordId) return null;
     return state.records.find(function (item) {
-      var title = text(item.title || item.name || item.display_name || item.number).toLowerCase();
-      return title && title === ariaLabel;
+      return text(item.id || item.code || item.project_code || item.key || item.number).trim().toLowerCase() === recordId;
     }) || null;
   }
 
   function update(value) {
     var payload = normalize(value) || {};
+    var prevOrg = currentOrganizationId();
+    var prevActor = currentActorId();
     var widget = widgetFrom(payload);
     if (Object.keys(widget).length) state.widget = widget;
+    var nextOrg = currentOrganizationId();
+    var nextActor = currentActorId();
+    if ((prevOrg && nextOrg && prevOrg !== nextOrg) || (prevActor && nextActor && prevActor !== nextActor)) {
+      state.selected = null;
+      state.action = null;
+      state.intent = null;
+      state.inputs = {};
+      state.status = { message: '', kind: '' };
+    }
     var records = recordsFrom(payload);
-    if (records.length || Array.isArray(payload.data) || Array.isArray(payload.items) || Array.isArray(payload.projects)) {
+    if (records.length || hasRecordCollection(payload)) {
       state.records = records;
       if (state.selected) {
-        var selectedId = text(state.selected.id || state.selected.code || state.selected.key || state.selected.number).toLowerCase();
+        var selectedId = selectedRecordId(state.selected).toLowerCase();
         var selectedRecord = selectedId ? state.records.find(function (item) {
-          var itemId = text(item.id || item.code || item.key || item.number).toLowerCase();
+          var itemId = selectedRecordId(item).toLowerCase();
           return itemId && selectedId === itemId;
         }) : null;
         if (selectedRecord) state.selected = selectedRecord;
-        else if (!state.intent || (state.intent.outcome !== 'uncertain' && state.intent.outcome !== 'in_flight')) {
+        else {
           state.selected = null;
-          state.action = null;
+          if (!state.intent || (state.intent.outcome !== 'uncertain' && state.intent.outcome !== 'in_flight')) {
+            state.action = null;
+            state.inputs = {};
+          }
         }
       }
     }
@@ -1230,8 +1436,15 @@
     if (!node || (elements.panel && elements.panel.contains(node))) return;
     var item = recordFromNode(node);
     if (!item) return;
+    var prevId = selectedRecordId(state.selected).toLowerCase();
+    var nextId = selectedRecordId(item).toLowerCase();
     state.selected = item;
-    if (!state.intent || (state.intent.outcome !== 'uncertain' && state.intent.outcome !== 'in_flight')) {
+    if (nextId !== prevId) {
+      // Detach any open intent targeting a different row so stale args/confirmation never carry over.
+      if (state.intent && state.intent.targetId && String(state.intent.targetId).toLowerCase() !== nextId) {
+        state.intent = null;
+        state.status = { message: '', kind: '' };
+      }
       state.inputs = {};
     }
     ensurePanel();

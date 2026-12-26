@@ -1384,6 +1384,26 @@ progress::-moz-progress-bar {
     margin-top: var(--shd-space-1, 4px);
   }
 }
+
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--shd-space-2, 8px);
+  margin-top: var(--shd-space-3, 12px);
+  font-size: 12px;
+  color: var(--shd-muted, var(--muted, #616670));
+}
+
+.pagination-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--shd-space-2, 8px);
+}
+
+.summary-warning {
+  color: var(--shd-warning, #b54708);
+}
 </style>
 </head>
 <body>
@@ -1413,6 +1433,13 @@ progress::-moz-progress-bar {
       <div class="empty" id="empty" hidden></div>
       <div class="error" id="error" hidden></div>
     </section>
+    <nav class="pagination" id="pagination" aria-label="Пагинация" hidden>
+      <span id="page-info"></span>
+      <div class="pagination-controls">
+        <button class="button" id="page-prev" type="button" data-i18n="prevPage">Назад</button>
+        <button class="button" id="page-next" type="button" data-i18n="nextPage">Вперёд</button>
+      </div>
+    </nav>
     <section class="details" id="details" hidden>
       <div class="details-header">
         <div>
@@ -1456,7 +1483,12 @@ progress::-moz-progress-bar {
           phase: 'Этап',
           timezone: 'Часовой пояс',
           updated: 'Обновлён',
-          code: 'Код'
+          code: 'Код',
+          prevPage: 'Назад',
+          nextPage: 'Вперёд',
+          shownRange: 'Показано',
+          ofTotal: 'из',
+          partialListHint: 'Показана часть списка — отсутствие на странице не означает отсутствия проекта (не создавайте дубль)'
         },
         en: {
           title: 'Active projects',
@@ -1484,7 +1516,12 @@ progress::-moz-progress-bar {
           phase: 'Phase',
           timezone: 'Timezone',
           updated: 'Updated',
-          code: 'Code'
+          code: 'Code',
+          prevPage: 'Previous',
+          nextPage: 'Next',
+          shownRange: 'Showing',
+          ofTotal: 'of',
+          partialListHint: 'Partial page shown — absence on this page does not mean the project does not exist (do not create a duplicate)'
         }
       };
 
@@ -1545,6 +1582,12 @@ progress::-moz-progress-bar {
       var mcpAppsProtocolVersion = '2026-01-26';
       var busy = false;
       var archivedFilter = false;
+      var currentOffset = 0;
+      var currentLimit = 100;
+      var currentTotal = null;
+      var hasMore = false;
+      var searchDirty = false;
+      var lastServerQ = null;
 
       var elements = {
         title: document.getElementById('title'),
@@ -1555,6 +1598,10 @@ progress::-moz-progress-bar {
         rows: document.getElementById('rows'),
         empty: document.getElementById('empty'),
         error: document.getElementById('error'),
+        pagination: document.getElementById('pagination'),
+        pageInfo: document.getElementById('page-info'),
+        pagePrev: document.getElementById('page-prev'),
+        pageNext: document.getElementById('page-next'),
         details: document.getElementById('details'),
         detailsTitle: document.getElementById('details-title'),
         detailsCode: document.getElementById('details-code'),
@@ -1625,6 +1672,12 @@ progress::-moz-progress-bar {
         return value;
       }
 
+      function toNonNegInt(value) {
+        if (value === undefined || value === null || value === '') return null;
+        var num = Number(value);
+        return Number.isFinite(num) && num >= 0 ? Math.floor(num) : null;
+      }
+
       function getProjects(value) {
         var payload = normalizePayload(value);
         if (!payload || payload.error) return [];
@@ -1633,6 +1686,66 @@ progress::-moz-progress-bar {
           data = data.projects || data.items || data.data || data.results;
         }
         return Array.isArray(data) ? data.filter(function (item) { return item && typeof item === 'object'; }) : [];
+      }
+
+      function extractPageMeta(value, projects) {
+        var payload = normalizePayload(value) || {};
+        var dataObj = payload.data && typeof payload.data === 'object' && !Array.isArray(payload.data) ? payload.data : {};
+        var metaObj = payload.meta && typeof payload.meta === 'object' ? payload.meta : {};
+        var widgetMeta = metaObj.widget && typeof metaObj.widget === 'object' ? metaObj.widget : {};
+        var sourceArgs = widgetMeta.sourceArgs && typeof widgetMeta.sourceArgs === 'object' ? widgetMeta.sourceArgs : {};
+        var listArgs = widgetMeta.listArgs && typeof widgetMeta.listArgs === 'object' ? widgetMeta.listArgs : {};
+
+        var limit = toNonNegInt(dataObj.limit);
+        if (limit === null) limit = toNonNegInt(metaObj.limit);
+        if (limit === null) limit = toNonNegInt(payload.limit);
+        if (limit === null) limit = toNonNegInt(sourceArgs.limit);
+        if (limit === null) limit = toNonNegInt(listArgs.limit);
+        if (limit === null || limit <= 0) limit = currentLimit || 100;
+
+        var offset = toNonNegInt(dataObj.offset);
+        if (offset === null) offset = toNonNegInt(metaObj.offset);
+        if (offset === null) offset = toNonNegInt(payload.offset);
+        if (offset === null) offset = toNonNegInt(sourceArgs.offset);
+        if (offset === null) offset = toNonNegInt(listArgs.offset);
+        if (offset === null) {
+          var page = toNonNegInt(dataObj.page);
+          if (page === null) page = toNonNegInt(metaObj.page);
+          if (page === null) page = toNonNegInt(sourceArgs.page);
+          if (page !== null && page >= 1) offset = (page - 1) * limit;
+        }
+        if (offset === null) offset = currentOffset;
+
+        var total = toNonNegInt(dataObj.total);
+        if (total === null) total = toNonNegInt(metaObj.total);
+        if (total === null) total = toNonNegInt(payload.total);
+
+        var more = false;
+        if (typeof metaObj.has_more === 'boolean') more = metaObj.has_more;
+        else if (typeof dataObj.has_more === 'boolean') more = dataObj.has_more;
+        else if (total !== null) more = offset + projects.length < total;
+        else more = projects.length >= limit && limit > 0;
+
+        var archived = null;
+        if (typeof metaObj.archived === 'boolean') archived = metaObj.archived;
+        else if (typeof dataObj.archived === 'boolean') archived = dataObj.archived;
+        else if (typeof sourceArgs.archived === 'boolean') archived = sourceArgs.archived;
+        else if (typeof listArgs.archived === 'boolean') archived = listArgs.archived;
+
+        var q = null;
+        if (typeof metaObj.q === 'string') q = metaObj.q;
+        else if (typeof dataObj.q === 'string') q = dataObj.q;
+        else if (typeof sourceArgs.q === 'string') q = sourceArgs.q;
+        else if (typeof listArgs.q === 'string') q = listArgs.q;
+
+        return {
+          limit: limit,
+          offset: offset,
+          total: total,
+          hasMore: more,
+          archived: archived,
+          q: q
+        };
       }
 
       function getProjectCode(project) {
@@ -1702,9 +1815,18 @@ progress::-moz-progress-bar {
         elements.summary.replaceChildren();
         var noDate = projects.filter(function (project) { return !project.deadline; }).length;
         var archived = projects.filter(function (project) { return project.is_archived === true; }).length;
+        var totalCount = currentTotal !== null ? currentTotal : projects.length;
         var total = makeElement('span', '', 'summary-item');
-        total.append(makeElement('strong', String(projects.length)), ' ' + t.total);
+        total.append(makeElement('strong', String(totalCount)), ' ' + t.total);
         elements.summary.append(total);
+        if (projects.length > 0 && (currentOffset > 0 || hasMore || (currentTotal !== null && currentTotal > projects.length))) {
+          var start = currentOffset + 1;
+          var end = currentOffset + projects.length;
+          var rangeText = start + '–' + end + (currentTotal !== null ? ' ' + t.ofTotal + ' ' + currentTotal : '');
+          var rangeNode = makeElement('span', '', 'summary-item');
+          rangeNode.append(t.shownRange + ' ', makeElement('strong', rangeText));
+          elements.summary.append(rangeNode);
+        }
         if (noDate) {
           var missing = makeElement('span', '', 'summary-item');
           missing.append(makeElement('strong', String(noDate)), ' ' + t.withoutDate);
@@ -1715,6 +1837,24 @@ progress::-moz-progress-bar {
           archivedNode.append(makeElement('strong', String(archived)), ' ' + t.archived);
           elements.summary.append(archivedNode);
         }
+        if (hasMore || currentOffset > 0 || (currentTotal !== null && currentTotal > projects.length)) {
+          var warnNode = makeElement('span', t.partialListHint, 'summary-item summary-warning');
+          elements.summary.append(warnNode);
+        }
+      }
+
+      function renderPagination() {
+        if (!elements.pagination) return;
+        var show = currentOffset > 0 || hasMore || (currentTotal !== null && currentTotal > currentLimit);
+        elements.pagination.hidden = !show;
+        if (!show) return;
+        var start = currentProjects.length ? currentOffset + 1 : 0;
+        var end = currentOffset + currentProjects.length;
+        elements.pageInfo.textContent = currentTotal !== null
+          ? (t.shownRange + ' ' + start + '–' + end + ' ' + t.ofTotal + ' ' + currentTotal)
+          : (t.shownRange + ' ' + start + '–' + end);
+        elements.pagePrev.disabled = busy || currentOffset <= 0;
+        elements.pageNext.disabled = busy || !hasMore;
       }
 
       function renderRows() {
@@ -1731,7 +1871,7 @@ progress::-moz-progress-bar {
         projects.forEach(function (project) {
           var row = makeElement('button', '', 'project-row');
           row.type = 'button';
-          row.dataset.shdRecordId = String(project.id || project.code || project.key || project.number || getProjectCode(project));
+          row.dataset.shdRecordId = String(project.id || project.code || project.project_code || project.key || project.number || getProjectCode(project));
           row.dataset.shdRecordTitle = getProjectName(project);
           row.setAttribute('aria-label', getProjectName(project));
 
@@ -1750,20 +1890,54 @@ progress::-moz-progress-bar {
 
       function render(value) {
         var payload = normalizePayload(value);
-        currentSnapshot = payload;
-        currentProjects = getProjects(payload).slice().sort(function (left, right) {
+        var rawProjects = getProjects(payload);
+        var pageMeta = extractPageMeta(payload, rawProjects);
+        currentOffset = pageMeta.offset;
+        currentLimit = pageMeta.limit;
+        currentTotal = pageMeta.total;
+        hasMore = pageMeta.hasMore;
+        if (pageMeta.archived !== null) {
+          archivedFilter = pageMeta.archived;
+          elements.projectFilter.value = archivedFilter ? 'archived' : 'active';
+          elements.title.textContent = archivedFilter ? t.archivedTitle : t.title;
+        }
+        if (pageMeta.q !== null && (!searchDirty || pageMeta.q !== lastServerQ)) {
+          elements.search.value = pageMeta.q;
+          searchDirty = false;
+          lastServerQ = pageMeta.q;
+        }
+
+        currentProjects = rawProjects.slice().sort(function (left, right) {
           return getDeadlineTime(left) - getDeadlineTime(right) || getProjectName(left).localeCompare(getProjectName(right), locale);
         });
+        var normalizedSnapshot = payload && typeof payload === 'object'
+          ? Object.assign({}, payload, {
+              data: Object.assign(
+                {},
+                payload.data && typeof payload.data === 'object' && !Array.isArray(payload.data) ? payload.data : {},
+                {
+                  projects: currentProjects,
+                  total: currentTotal !== null ? currentTotal : currentProjects.length,
+                  limit: currentLimit,
+                  offset: currentOffset
+                }
+              )
+            })
+          : { data: { projects: currentProjects, total: currentProjects.length, limit: currentLimit, offset: currentOffset } };
+        currentSnapshot = normalizedSnapshot;
         renderSummary(currentProjects);
         renderRows();
-        window.__SHD_WIDGET_STATE__ = payload;
-        window.dispatchEvent(new CustomEvent('shd-widget-data', { detail: payload }));
+        renderPagination();
+        window.__SHD_WIDGET_STATE__ = normalizedSnapshot;
+        window.dispatchEvent(new CustomEvent('shd-widget-data', { detail: normalizedSnapshot }));
       }
 
       function setBusy(nextBusy, label) {
         busy = nextBusy;
         elements.refresh.disabled = nextBusy;
         elements.projectFilter.disabled = nextBusy;
+        if (elements.pagePrev) elements.pagePrev.disabled = nextBusy || currentOffset <= 0;
+        if (elements.pageNext) elements.pageNext.disabled = nextBusy || !hasMore;
         if (nextBusy) elements.refresh.textContent = label || t.loading;
         else elements.refresh.textContent = t.refresh;
       }
@@ -1780,13 +1954,24 @@ progress::-moz-progress-bar {
         return payload || value;
       }
 
-      async function refresh() {
+      async function refresh(options) {
         if (busy) return;
+        var nextOffset = options && typeof options.offset === 'number' ? Math.max(0, Math.floor(options.offset)) : currentOffset;
+        var queryValue = elements.search.value.trim();
+        var args = {
+          archived: archivedFilter,
+          limit: currentLimit || 100,
+          offset: nextOffset
+        };
+        if (queryValue) args.q = queryValue;
         setBusy(true);
         elements.error.hidden = true;
         try {
-          var result = await request('tools/call', { name: 'shd_list_projects', arguments: { archived: archivedFilter, limit: 100 } });
-          render(unwrapResult(result));
+          var result = await request('tools/call', { name: 'shd_list_projects', arguments: args });
+          var unwrapped = unwrapResult(result);
+          currentOffset = nextOffset;
+          if (elements.search.value.trim() === queryValue) searchDirty = false;
+          render(unwrapped);
         } catch (error) {
           setError(error && error.message ? error.message : t.refreshError);
         } finally {
@@ -1850,14 +2035,34 @@ progress::-moz-progress-bar {
         if (message.method === 'ui/notifications/tool-result') render(message.params && message.params.structuredContent);
       }, { passive: true });
 
-      elements.search.addEventListener('input', renderRows);
-      elements.refresh.addEventListener('click', refresh);
+      elements.search.addEventListener('input', function () {
+        searchDirty = true;
+        renderRows();
+      });
+      elements.search.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          void refresh({ offset: 0 });
+        }
+      });
+      elements.refresh.addEventListener('click', function () { void refresh(); });
+      if (elements.pagePrev) {
+        elements.pagePrev.addEventListener('click', function () {
+          void refresh({ offset: Math.max(0, currentOffset - currentLimit) });
+        });
+      }
+      if (elements.pageNext) {
+        elements.pageNext.addEventListener('click', function () {
+          if (!hasMore) return;
+          void refresh({ offset: currentOffset + currentLimit });
+        });
+      }
       elements.projectFilter.addEventListener('change', function () {
         archivedFilter = elements.projectFilter.value === 'archived';
         elements.title.textContent = archivedFilter ? t.archivedTitle : t.title;
-        elements.search.value = '';
         elements.details.hidden = true;
-        void refresh();
+        searchDirty = false;
+        void refresh({ offset: 0 });
       });
       elements.closeDetails.addEventListener('click', function () { elements.details.hidden = true; });
       applyTranslations();

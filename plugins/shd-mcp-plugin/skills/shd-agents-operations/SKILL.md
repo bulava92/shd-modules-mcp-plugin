@@ -48,5 +48,10 @@ configuration.
 Creating/closing tunnels, publishing or revoking endpoints, replacing access
 policies, rebooting an agent, changing exit-network routing or enabling
 monitoring requires an explicit target and user request. For asynchronous
-actions, return the operation ID, poll only as needed and report terminal
-status. Do not retry a network or reboot action blindly.
+actions and ordered batches (`shd_agents_batch_preview` → execute with
+`preview_id`, `plan_hash`, and idempotency key), treat `admitted` /
+`execution_started=false` / HTTP 202 as admission only (not completion): return
+the operation/batch ID, check status and per-item results via the status/results
+tools, and never claim completion before terminal readback. Batch cancellation
+only applies while the batch is still `pending` before worker claim. Do not
+retry a network, batch, or reboot action blindly.
