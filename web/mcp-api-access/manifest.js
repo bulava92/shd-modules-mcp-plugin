@@ -16,7 +16,7 @@ export const MCP_API_ACCESS_MANIFEST = Object.freeze({
 		'/api/docs/openapi.json',
 	]),
 	api_operations: Object.freeze([
-		'mcp.access.show',
+		'mcp.access',
 		'mcp.access.runtime_config',
 		'mcp.access.logo',
 		'mcp.access.tokens.create',
@@ -24,7 +24,7 @@ export const MCP_API_ACCESS_MANIFEST = Object.freeze({
 		'mcp.access.tokens.revoke',
 		'mcp.access.oauth_connections.revoke',
 		'mcp.access.diagnostics',
-		'api.docs.index',
+		'api.docs',
 		'api.docs.schema',
 	]),
 	published_events: Object.freeze([
