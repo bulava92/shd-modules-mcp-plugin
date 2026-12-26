@@ -76,6 +76,8 @@ final class McpVisibleModulesReader
         'service-desk',
         'secrets',
         'mail',
+        'monitoring',
+        'office',
     ];
 
 
