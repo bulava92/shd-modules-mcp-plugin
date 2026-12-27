@@ -58,17 +58,6 @@
 					</div>
 				</template>
 
-				<div class="mcp-api-surface__search-row">
-					<input
-						v-model="store.endpointSearch.value"
-						type="search"
-						class="pb-input"
-						:placeholder="store.t('Mcp_Modules_Search')"
-						:aria-label="store.t('Mcp_Modules_Search')"
-						autocomplete="off"
-					/>
-				</div>
-
 				<div v-if="store.filteredEndpoints.value.total > 0" class="mcp-api-surface__endpoint-groups">
 					<div v-if="store.filteredEndpoints.value.full.length" class="mcp-api-surface__endpoint-modules">
 						<button

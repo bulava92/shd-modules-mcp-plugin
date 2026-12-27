@@ -12,16 +12,6 @@
 		</div>
 
 		<template v-else>
-			<PromptFilters
-				v-if="hasSchemaUrl"
-				v-model="filterModel"
-				:fields="filterFields"
-				:actions="filterActions"
-				:aria-label="store.t('Common_Search')"
-				@reset="onResetFilter"
-				@action="onFilterAction"
-			/>
-
 			<ProfileCard v-if="store.apiDocs.introHtml" class="api-docs-intro-card profile-card-theme">
 				<template #head>
 					<p class="api-docs-intro-lede">{{ store.t('ApiDocs_IntroLede') }}</p>
@@ -68,7 +58,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import ProfileCard from '@shd/host-shared/components/ProfileCard.vue';
-import PromptFilters from '@shd/host-shared/components/PromptFilters.vue';
 
 const props = defineProps({
 	store: { type: Object, required: true },
@@ -270,6 +259,8 @@ function onFilterAction(action) {
 	if (!system?.authActions?.showDefinitions || !system?.authSelectors?.definitionsToAuthorize) return;
 	system.authActions.showDefinitions(system.authSelectors.definitionsToAuthorize());
 }
+
+defineExpose({ hasSchemaUrl, filterModel, filterFields, filterActions, onResetFilter, onFilterAction });
 
 onMounted(() => {
 	decorateIntroStatusCodes();

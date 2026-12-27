@@ -5,6 +5,7 @@
 		:fullscreen="false"
 		:scrollable="false"
 		module-name="api-docs"
+		manual-path="api/api-v1.md"
 		page-class="mcp-api-surface__layout"
 		:data-mcp-api-mode="store.mode.value"
 	>
@@ -35,6 +36,17 @@
 			</a>
 		</template>
 
+		<template v-if="apiPanel?.hasSchemaUrl" #filters>
+			<PromptFilters
+				v-model="apiPanel.filterModel"
+				:fields="apiPanel.filterFields"
+				:actions="apiPanel.filterActions"
+				:aria-label="store.t('Common_Search')"
+				@reset="apiPanel.onResetFilter"
+				@action="apiPanel.onFilterAction"
+			/>
+		</template>
+
 		<div ref="rootEl" class="mcp-api-surface__root" :data-mcp-api-mode="store.mode.value">
 			<div
 				v-if="!store.permissions.api_read"
@@ -46,7 +58,7 @@
 					<strong>{{ store.t('Common_AccessDenied') }}</strong>
 				</div>
 			</div>
-			<ApiDocumentationPanel v-else :store="store" />
+			<ApiDocumentationPanel v-else ref="apiPanel" :store="store" />
 		</div>
 	</ShdModuleLayout>
 
@@ -56,6 +68,7 @@
 		:fullscreen="false"
 		:scrollable="false"
 		module-name="mcp-api-access"
+		manual-path="mcp-system-data/mcp-system-data.md"
 		page-class="mcp-api-surface__layout"
 		:title="store.t('Mcp_Access_Title')"
 		:subtitle="store.t('McpSurface_PageSubtitle')"
@@ -78,6 +91,18 @@
 			>
 				{{ store.t('McpSurface_OpenApiDocs') }}
 			</a>
+		</template>
+
+		<template v-if="store.permissions.mcp_read && store.hasLoaded.value && searchField" #filters>
+			<PromptFilters
+				:fields="[searchField]"
+				:model-value="{ search: searchValue }"
+				:actions="[{ action: 'reset' }]"
+				:show-reset="Boolean(searchValue)"
+				:aria-label="searchField.label"
+				@update:model-value="searchValue = $event.search"
+				@reset="searchValue = ''"
+			/>
 		</template>
 
 		<div ref="rootEl" class="mcp-api-surface__root" :data-mcp-api-mode="store.mode.value">
@@ -199,14 +224,6 @@
 											<span class="shd-badge shd-badge--neutral shd-badge--sm">{{ store.capabilities.prompts_count }}</span>
 										</button>
 									</div>
-									<input
-										v-model="store.capSearch.value"
-										type="search"
-										class="pb-input mcp-api-surface__search--wide"
-										:placeholder="store.t('Mcp_Capabilities_Search')"
-										:aria-label="store.t('Mcp_Capabilities_Search')"
-										autocomplete="off"
-									/>
 								</div>
 							</template>
 
@@ -225,6 +242,7 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import PromptFilters from '@shd/host-shared/components/PromptFilters.vue';
 import ProfileCard from '@shd/host-shared/components/ProfileCard.vue';
 import ShdModuleLayout from '@shd/host-shared/components/ShdModuleLayout.vue';
 import AccessSummary from './AccessSummary.vue';
@@ -243,6 +261,20 @@ const props = defineProps({
 
 const layoutRef = ref(null);
 const rootEl = ref(null);
+const apiPanel = ref(null);
+const searchField = computed(() => {
+	const tab = props.store.activeTab.value;
+	if (tab !== 'connection' && tab !== 'capabilities') return null;
+	const label = props.store.t(tab === 'connection' ? 'Mcp_Modules_Search' : 'Mcp_Capabilities_Search');
+	return { id: 'search', type: 'search', model: 'search', label, placeholder: label };
+});
+const searchValue = computed({
+	get: () => props.store.activeTab.value === 'connection' ? props.store.endpointSearch.value : props.store.capSearch.value,
+	set(value) {
+		if (props.store.activeTab.value === 'connection') props.store.endpointSearch.value = value;
+		else props.store.capSearch.value = value;
+	},
+});
 
 const alertToneClass = computed(() => {
 	const kind = props.store.error.value?.kind || '';
