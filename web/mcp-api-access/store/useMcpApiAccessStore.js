@@ -531,10 +531,15 @@ export function createMcpApiAccessStore(initialBootstrap = {}, options = {}) {
 	}
 
 	function applyTokensPayload(payload) {
-		tokens.value = Array.isArray(payload?.tokens) ? payload.tokens.map((item) => ({ ...item })) : [];
-		tokensError.value = payload?.tokens_error && typeof payload.tokens_error === 'object'
+		const nextError = payload?.tokens_error && typeof payload.tokens_error === 'object'
 			? normalizeTokenErrorState(payload.tokens_error)
 			: null;
+		tokensError.value = nextError;
+		if (!nextError) {
+			tokens.value = Array.isArray(payload?.tokens) ? payload.tokens.map((item) => ({ ...item })) : [];
+		} else if (!hasLoaded.value && tokens.value.length === 0) {
+			tokens.value = [];
+		}
 		if (selectedDiagnosticTokenId.value !== null && !tokens.value.some((item) => String(item.id) === String(selectedDiagnosticTokenId.value) && item.status === 'active')) {
 			selectedDiagnosticTokenId.value = null;
 		}
