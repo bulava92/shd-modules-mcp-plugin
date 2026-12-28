@@ -369,3 +369,47 @@ test('lost authorization clears previous scope including connection metadata', a
 	await store.refreshAccess();
 	assert.equal(store.permissions.mcp_read,false);assert.deepEqual(store.oauthConnections.value,[]);assert.deepEqual(store.tokens.value,[]);assert.deepEqual(store.clientConfigs.value,[]);
 });
+
+test('P06: refreshAccess with tokens_error preserves previous tokens list instead of wiping to empty', async () => {
+	let calls = 0;
+	const store = createMcpApiAccessStore(
+		{
+			mode: 'mcp-access',
+			permissions: { mcp_read: true, mcp_manage: true, create: true, update: true, revoke: true },
+			urls: { access: '/mcp/access', token_create: '/mcp/access/tokens' },
+			initial: {
+				success: true,
+				endpoint: 'https://tun.shd.guru/dev/mcp',
+				module_endpoints: { tasks: 'https://tun.shd.guru/dev/tasks/mcp' },
+				capabilities: { modules: ['tasks'], tools_count: 1, tool_groups: { tasks: ['a'] }, resources_count: 0, resources: [], prompts_count: 0, prompts: [] },
+				tokens: [{ id: 'tok_mcp_1', name: 'Existing', status: 'active', prefix: 'shd_mcp_1' }],
+				tokens_error: null,
+			},
+		},
+		{
+			fetchImpl: async () => {
+				calls += 1;
+				return {
+					ok: true,
+					status: 200,
+					text: async () => JSON.stringify({
+						success: true,
+						endpoint: 'https://tun.shd.guru/dev/mcp',
+						module_endpoints: { tasks: 'https://tun.shd.guru/dev/tasks/mcp' },
+						capabilities: { modules: ['tasks'], tools_count: 1, tool_groups: { tasks: ['a'] }, resources_count: 0, resources: [], prompts_count: 0, prompts: [] },
+						tokens: [],
+						tokens_error: { code: 'mcp_tokens_unavailable', kind: 'service_unavailable', status: 503, message: 'Tokens unavailable', retryable: true },
+					}),
+				};
+			},
+			notify: () => {},
+			t: (key, fallback) => fallback || key,
+		}
+	);
+	assert.equal(store.tokens.value.length, 1);
+	await store.refreshAccess();
+	assert.equal(calls, 1);
+	assert.equal(store.tokens.value.length, 1);
+	assert.equal(store.tokens.value[0].id, 'tok_mcp_1');
+	assert.equal(store.tokensError.value?.code, 'mcp_tokens_unavailable');
+});
