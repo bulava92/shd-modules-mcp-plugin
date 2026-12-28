@@ -78,6 +78,7 @@ final class McpVisibleModulesReader
         'mail',
         'monitoring',
         'office',
+        'tech-specs',
     ];
 
 
