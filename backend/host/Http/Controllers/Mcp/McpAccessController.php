@@ -249,7 +249,11 @@ class McpAccessController extends Controller
         $name = trim((string) ($data['name'] ?? '')) ?: tr('Mcp_Access_Title');
 
         $organization = $this->requireOrganization($user, $request);
-        $idempotencyKey = trim((string) ($request->header('Idempotency-Key') ?: $request->input('idempotency_key', '')));
+        $headerKey = trim((string) $request->header('Idempotency-Key', ''));
+        $bodyRaw = $request->input('idempotency_key');
+        $bodyKey = is_string($bodyRaw) ? trim($bodyRaw) : '';
+        $idempotencyKey = $headerKey !== '' ? $headerKey : $bodyKey;
+        $resolvedKey = $idempotencyKey !== '' ? $idempotencyKey : null;
         try {
             $resp = app(AccessTokenLifecycleAdapter::class)->issueToken(
                 user: $user,
@@ -257,7 +261,7 @@ class McpAccessController extends Controller
                 tokenType: 'mcp',
                 name: $name,
                 scopes: [],
-                idempotencyKey: $idempotencyKey !== '' ? $idempotencyKey : null,
+                idempotencyKey: $resolvedKey,
                 request: $request,
             );
         } catch (RuntimeException $e) {
@@ -271,7 +275,20 @@ class McpAccessController extends Controller
             $this->activity()->log('mcp_token.create', ['target_type' => 'user', 'target_id' => (string) $user->id, 'target_label' => (string) $user->username, 'meta' => ['source' => 'mcp_access', 'token_id' => $item['id'], 'token_name' => $name]]);
         }
 
-        return response()->json(['success' => true, 'message' => tr($replayed ? 'Mcp_TokenIssueUncertain' : 'Mcp_Token_Created'), 'replayed' => $replayed, 'token' => $replayed ? null : $plain, 'item' => $item])->header('Cache-Control', 'no-store');
+        return response()->json([
+            'success' => true,
+            'outcome' => $replayed ? 'replayed' : 'issued',
+            'message' => tr($replayed ? 'Mcp_TokenIssueUncertain' : 'Mcp_Token_Created'),
+            'replayed' => $replayed,
+            'token' => $replayed ? null : $plain,
+            'item' => $item,
+            'receipt' => [
+                'status' => $replayed ? 'replayed' : 'issued',
+                'idempotency_key' => $resolvedKey,
+                'token_id' => $item['id'],
+                'replayed' => $replayed,
+            ],
+        ])->header('Cache-Control', 'no-store');
     }
 
     public function revokeToken(Request $request, int|string $token): JsonResponse

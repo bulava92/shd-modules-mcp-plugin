@@ -143,12 +143,28 @@ final class McpAccessP1Test extends TestCase
         $req = $this->request('POST', ['name' => 'fixture', 'idempotency_key' => 'attempt-1']);
         $first = $ctrl->createToken($req);
         $this->assertTrue($first->headers->hasCacheControlDirective('no-store'));
-        $this->assertSame('fixture-only', $first->getData(true)['token']);
+        $firstData = $first->getData(true);
+        $this->assertSame('fixture-only', $firstData['token']);
+        $this->assertSame('issued', $firstData['outcome']);
+        $this->assertSame([
+            'status' => 'issued',
+            'idempotency_key' => 'attempt-1',
+            'token_id' => 'tok_mcp_7',
+            'replayed' => false,
+        ], $firstData['receipt']);
         $adapter->replayed = true;
         $repeat = $ctrl->createToken($req);
         $this->assertTrue($repeat->headers->hasCacheControlDirective('no-store'));
-        $this->assertNull($repeat->getData(true)['token']);
-        $this->assertTrue($repeat->getData(true)['replayed']);
+        $repeatData = $repeat->getData(true);
+        $this->assertNull($repeatData['token']);
+        $this->assertTrue($repeatData['replayed']);
+        $this->assertSame('replayed', $repeatData['outcome']);
+        $this->assertSame([
+            'status' => 'replayed',
+            'idempotency_key' => 'attempt-1',
+            'token_id' => 'tok_mcp_7',
+            'replayed' => true,
+        ], $repeatData['receipt']);
         $this->assertSame(['attempt-1', 'attempt-1'], $adapter->keys);
     }
 
