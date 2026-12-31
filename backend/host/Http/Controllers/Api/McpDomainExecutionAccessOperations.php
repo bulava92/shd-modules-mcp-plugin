@@ -1017,6 +1017,9 @@ trait McpDomainExecutionAccessOperations
         $tool = trim((string) ($scope['tool'] ?? ($payload['params']['name'] ?? '')));
         $arguments = is_array($payload['params']['arguments'] ?? null) ? $payload['params']['arguments'] : [];
         $module = $this->mcpToolModule($tool, $arguments);
+        if ($module === 'tech-specs') {
+            return app(\App\Mcp\Catalog\NativeCatalog::class)->isReadOnlyTool($tool) ? 'read' : 'edit';
+        }
         if ($module === 'commissioning') {
             foreach (app(\App\Mcp\Catalog\CommissioningToolCatalogProvider::class)->tools() as $commissioningTool) {
                 if ($commissioningTool->name() === $tool) {

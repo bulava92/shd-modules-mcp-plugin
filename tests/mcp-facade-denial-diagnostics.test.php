@@ -85,6 +85,9 @@ namespace {
     require __DIR__.'/../backend/host/Http/Controllers/Api/McpResourcesPromptsActions.php';
     require __DIR__.'/../backend/host/Http/Controllers/Api/McpDomainExecutionAccessOperations.php';
     function app(string $class): object {
+        if ($class === \App\Mcp\Catalog\NativeCatalog::class) {
+            return new class { public function isReadOnlyTool(string $tool): bool { return $tool === 'shd_tech_specs_list'; } };
+        }
         if ($class !== \App\Services\Dashboards\DashboardsMcpToolPolicy::class) throw new RuntimeException($class);
         return new class { public function isProjectScoped(string $tool): bool { return false; } };
     }
@@ -99,7 +102,6 @@ namespace {
             $scope = $this->mcpToolProjectScope($payload['params']['name'], $payload['params']['arguments']);
             return [$scope['module'], $scope['project'], $scope['project_required'], $this->mcpScopeAccess($payload, $scope)];
         }
-        public function module(string $tool): string { return $this->mcpToolModule($tool, []); }
     };
     foreach (['shd_resources_get', 'shd_prompt_get'] as $name) {
         $payload['params'] = ['name'=>$name, 'arguments'=>['arguments'=>['project_code'=>'visible-project']]];
@@ -107,8 +109,11 @@ namespace {
             throw new RuntimeException('Shared facade must preserve the read-only project boundary');
         }
     }
-    if ($scopeProbe->module('shd_tech_specs_list') !== 'tech-specs') {
-        throw new RuntimeException('Tech Specs tools must resolve to tech-specs module');
+    foreach (['shd_tech_specs_list' => 'read', 'shd_tech_specs_update' => 'edit'] as $name => $access) {
+        $payload['params'] = ['name' => $name, 'arguments' => ['project' => 'visible-project']];
+        if ($scopeProbe->scope($payload) !== ['tech-specs', 'visible-project', true, $access]) {
+            throw new RuntimeException("Incorrect Tech Specs project scope for $name");
+        }
     }
     echo "MCP facade denial diagnostics: OK\n";
 }
