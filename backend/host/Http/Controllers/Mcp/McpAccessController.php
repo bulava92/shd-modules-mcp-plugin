@@ -62,6 +62,7 @@ class McpAccessController extends Controller
         'panel-visualization' => 'SystemMap_PanelVisualization',
         'project-client-cabinet' => 'SystemMap_ProjectClientCabinet',
         'quizzes' => 'Quizzes_Title',
+        'tech-specs' => 'SystemMap_TechSpecs',
         'export' => 'Export_Title',
         'transcription' => 'Transcription_Title',
         'commissioning' => 'SystemMap_Commissioning',

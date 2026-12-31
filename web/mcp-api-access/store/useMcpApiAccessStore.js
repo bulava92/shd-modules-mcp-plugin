@@ -30,6 +30,7 @@ const ENDPOINT_DESCRIPTION_KEYS = Object.freeze({
 	inventory: 'Mcp_Endpoint_Description_Inventory',
 	crm: 'Mcp_Endpoint_Description_Crm',
 	quizzes: 'Mcp_Endpoint_Description_Quizzes',
+	'tech-specs': 'Mcp_Endpoint_Description_TechSpecs',
 	export: 'Mcp_Endpoint_Description_Export',
 	transcription: 'Mcp_Endpoint_Description_Transcription',
 	commissioning: 'Mcp_Endpoint_Description_Commissioning',

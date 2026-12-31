@@ -723,6 +723,7 @@ trait McpResourcesPromptsActions
             'shd_monitoring_' => 'agents',
             'shd_installed_assets_' => 'installed-assets',
             'shd_quizzes_' => 'quizzes',
+            'shd_tech_specs_' => 'tech-specs',
             'shd_export_' => 'export',
             'shd_transcription_' => 'transcription',
             'shd_commissioning_' => 'commissioning',

@@ -93,16 +93,22 @@ namespace {
         use \App\Http\Controllers\Api\McpDomainExecutionAccessOperations;
         private const UNKNOWN_PROJECT_MODULE = '__unknown_project_module__';
         private function payloadMethod(array $payload): string { return $payload['method']; }
+        private function mcpTimeTrackingOperations(string $tool): ?array { return null; }
+        private function mcpRootMediaTransportAccess(string $tool): ?string { return null; }
         public function scope(array $payload): array {
             $scope = $this->mcpToolProjectScope($payload['params']['name'], $payload['params']['arguments']);
             return [$scope['module'], $scope['project'], $scope['project_required'], $this->mcpScopeAccess($payload, $scope)];
         }
+        public function module(string $tool): string { return $this->mcpToolModule($tool, []); }
     };
     foreach (['shd_resources_get', 'shd_prompt_get'] as $name) {
         $payload['params'] = ['name'=>$name, 'arguments'=>['arguments'=>['project_code'=>'visible-project']]];
         if ($scopeProbe->scope($harness->unwrap($payload)) !== ['shared', 'visible-project', true, 'read']) {
             throw new RuntimeException('Shared facade must preserve the read-only project boundary');
         }
+    }
+    if ($scopeProbe->module('shd_tech_specs_list') !== 'tech-specs') {
+        throw new RuntimeException('Tech Specs tools must resolve to tech-specs module');
     }
     echo "MCP facade denial diagnostics: OK\n";
 }

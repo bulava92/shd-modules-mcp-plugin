@@ -46,12 +46,13 @@ namespace App\Mcp\Catalog {
 namespace App\Services\Access {
     class AccessDecisionService {
         public array $calls = [];
+        public ?array $allowedOps = null;
         public function allows(mixed $actor, string $op, mixed $subject = null, array $ctx = []): bool {
             $this->calls[] = [$op, $ctx];
             if (($ctx['transport'] ?? null) === 'mcp') {
                 throw new \RuntimeException('Access HTTP 403 [caller_transport_forbidden]: caller policy rejected request', 403);
             }
-            return true;
+            return $this->allowedOps === null || in_array($op, $this->allowedOps, true);
         }
         public function projectOwnerDecision(mixed $actor, mixed $project, array $op, array $ctx = []): array {
             $this->calls[] = ['project_owner', $ctx];
@@ -207,7 +208,8 @@ namespace {
         use \App\Http\Controllers\Api\McpDomainExecutionAccessOperations;
         private ?string $validatedOauthScope = null;
         private ?\App\Models\Users\ShdUser $validatedMcpUser = null;
-        public function read(\App\Models\Users\ShdUser $u, string $m = ''): bool { return $this->userCanReadMcp($u, $m); }
+        public function read(\App\Models\Users\ShdUser $u, string $m = '', mixed $s = null): bool { return $this->userCanReadMcp($u, $m, 'read', $s); }
+        public function edit(\App\Models\Users\ShdUser $u, string $m = '', mixed $s = null): bool { return $this->userCanReadMcp($u, $m, 'edit', $s); }
         public function feature(\App\Models\Users\ShdUser $u, string $f): bool { return $this->userCanReadMcpFeature($u, $f); }
         public function project(\App\Models\Users\ShdUser $u, \App\Models\Projects\ProjectRepo $p): bool { return $this->userCanAccessProject($u, $p); }
     };
@@ -225,6 +227,19 @@ namespace {
     $orgAccess->enabled['mcp'] = false;
     same(false, $auth->read($user, 'tasks'), 'disabled mcp org module must fail closed');
     $orgAccess->enabled['mcp'] = true;
+
+    $tsProject = new \App\Models\Projects\ProjectRepo();
+    $access->allowedOps = ['mcp.read', 'tech-specs.manage'];
+    same(true, $auth->read($user, 'tech-specs'), 'tech-specs org read allows tech-specs.manage');
+    same(false, $auth->read($user, 'tech-specs', $tsProject), 'tech-specs project read denies org-only tech-specs.manage');
+    $access->allowedOps = ['mcp.read', 'projects-core.tech_spec.view'];
+    same(true, $auth->read($user, 'tech-specs', $tsProject), 'tech-specs project read allows projects-core.tech_spec.view');
+    same(false, $auth->read($user, 'tech-specs'), 'tech-specs org read does not match project-only capability');
+    $access->allowedOps = ['mcp.manage', 'projects-core.tech_spec.view'];
+    same(false, $auth->edit($user, 'tech-specs', $tsProject), 'tech-specs project edit denies view-only capability');
+    $access->allowedOps = ['mcp.manage', 'projects-core.tech_spec.edit'];
+    same(true, $auth->edit($user, 'tech-specs', $tsProject), 'tech-specs project edit allows projects-core.tech_spec.edit');
+    $access->allowedOps = null;
 
     $mcpReq = $makeReq('/mcp');
     $mcpReq->attributes->set('mcp_web_catalog_context', true);

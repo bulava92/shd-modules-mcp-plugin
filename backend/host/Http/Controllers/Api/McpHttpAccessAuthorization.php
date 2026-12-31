@@ -218,6 +218,7 @@ trait McpHttpAccessAuthorization
             'time-tracking',
             'calendar',
             'quizzes',
+            'tech-specs',
             'export',
             'transcription',
             'commissioning',
@@ -362,7 +363,7 @@ trait McpHttpAccessAuthorization
 
     private function mcpGenericProjectSubject(string $module, array $scope): mixed
     {
-        if (! in_array($module, ['agents', 'controller-integrations', 'alice', 'stations', 'homekit', 'home-app', 'dashboards', 'voice-agent', 'scheme-editor-v2', 'logical-schemes', 'panel-visualization', 'projects-core', 'project-client-cabinet'], true)) {
+        if (! in_array($module, ['agents', 'controller-integrations', 'alice', 'stations', 'homekit', 'home-app', 'dashboards', 'voice-agent', 'scheme-editor-v2', 'logical-schemes', 'panel-visualization', 'projects-core', 'project-client-cabinet', 'tech-specs'], true)) {
             return null;
         }
 
@@ -486,6 +487,28 @@ trait McpHttpAccessAuthorization
                 'quizzes.publish',
                 'quizzes.manage',
             ],
+            ['tech-specs', 'read'] => $subject instanceof ProjectRepo
+                ? [
+                    'projects-core.tech_spec.view',
+                    'projects-core.tech_spec.edit',
+                    'projects-core.tech_spec.publish',
+                ]
+                : [
+                    'tech-specs.read',
+                    'tech-specs.edit',
+                    'tech-specs.publish',
+                    'tech-specs.manage',
+                ],
+            ['tech-specs', 'edit'] => $subject instanceof ProjectRepo
+                ? [
+                    'projects-core.tech_spec.edit',
+                    'projects-core.tech_spec.publish',
+                ]
+                : [
+                    'tech-specs.edit',
+                    'tech-specs.publish',
+                    'tech-specs.manage',
+                ],
             ['export', 'read'] => [
                 'export.read',
                 'export.export',
