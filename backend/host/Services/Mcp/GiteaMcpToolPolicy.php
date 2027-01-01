@@ -55,8 +55,7 @@ final class GiteaMcpToolPolicy
         'wiki_read',
     ];
 
-    private const WRITE_TOOLS = [
-        'actions_config_write',
+    private const ADMIN_WRITE_TOOLS = [
         'actions_run_write',
         'create_branch',
         'create_or_update_file',
@@ -69,11 +68,15 @@ final class GiteaMcpToolPolicy
         'delete_release',
         'delete_tag',
         'fork_repo',
+        'package_write',
+    ];
+
+    private const MANAGE_WRITE_TOOLS = [
+        'actions_config_write',
         'issue_write',
         'label_write',
         'milestone_write',
         'notification_write',
-        'package_write',
         'pull_request_review_write',
         'pull_request_write',
         'timetracking_write',
@@ -102,38 +105,20 @@ final class GiteaMcpToolPolicy
         if (in_array($name, self::READ_TOOLS, true)) {
             return 'gitea.read';
         }
-        if (! in_array($name, self::WRITE_TOOLS, true)) {
+        if (in_array($name, self::ADMIN_WRITE_TOOLS, true)) {
+            return 'gitea.admin';
+        }
+        if (! in_array($name, self::MANAGE_WRITE_TOOLS, true)) {
             return null;
         }
 
         $method = trim((string) ($arguments['method'] ?? ''));
-        if ($this->isAdminOperation($name, $method)) {
-            return 'gitea.admin';
-        }
 
-        return 'gitea.manage';
+        return $this->isAdminOperation($name, $method) ? 'gitea.admin' : 'gitea.manage';
     }
 
     private function isAdminOperation(string $tool, string $method): bool
     {
-        if (in_array($tool, [
-            'actions_run_write',
-            'create_branch',
-            'create_or_update_file',
-            'create_release',
-            'create_tag',
-            'create_repo',
-            'delete_branch',
-            'delete_file',
-            'delete_issue',
-            'delete_release',
-            'delete_tag',
-            'fork_repo',
-            'package_write',
-        ], true)) {
-            return true;
-        }
-
         return match ($tool) {
             'actions_config_write' => str_contains($method, 'secret'),
             'issue_write' => false,

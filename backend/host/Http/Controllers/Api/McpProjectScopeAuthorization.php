@@ -223,22 +223,8 @@ trait McpProjectScopeAuthorization
             return $this->jsonRpcError($payload, -32003, 'MCP integration access denied.', 403);
         }
 
-        $projectReferences = [];
         $projectCode = trim((string) ($scope['project'] ?? ''));
-        if ($projectCode !== '') {
-            $projectReferences[] = ['kind' => 'code', 'value' => $projectCode];
-        }
-        $projectId = trim((string) ($scope['project_id'] ?? ''));
-        if ($projectId !== '') {
-            $projectReferences[] = ['kind' => 'id', 'value' => $projectId];
-        }
-        foreach ((array) ($scope['project_ids'] ?? []) as $value) {
-            $value = trim((string) $value);
-            if ($value !== '') {
-                $projectReferences[] = ['kind' => 'id', 'value' => $value];
-            }
-        }
-        $projectReferences = array_values(array_unique($projectReferences, SORT_REGULAR));
+        $projectReferences = $this->extractScopeProjectReferences($scope);
         if ($projectReferences === [] && (bool) ($scope['project_required'] ?? false)) {
             Log::warning('mcp_project_scope_denied', [
                 'user_id' => $user->id,
@@ -686,22 +672,7 @@ trait McpProjectScopeAuthorization
         $requiredModule = trim((string) ($scope['module'] ?? '')) ?: trim($module);
         $referenceModule = trim((string) ($scope['project_reference_module'] ?? $requiredModule));
 
-        $projectReferences = [];
-        $projectCode = trim((string) ($scope['project'] ?? ''));
-        if ($projectCode !== '') {
-            $projectReferences[] = ['kind' => 'code', 'value' => $projectCode];
-        }
-        $projectId = trim((string) ($scope['project_id'] ?? ''));
-        if ($projectId !== '') {
-            $projectReferences[] = ['kind' => 'id', 'value' => $projectId];
-        }
-        foreach ((array) ($scope['project_ids'] ?? []) as $value) {
-            $value = trim((string) $value);
-            if ($value !== '') {
-                $projectReferences[] = ['kind' => 'id', 'value' => $value];
-            }
-        }
-        $projectReferences = array_values(array_unique($projectReferences, SORT_REGULAR));
+        $projectReferences = $this->extractScopeProjectReferences($scope);
         if ($projectReferences === [] && (bool) ($scope['project_required'] ?? false)) {
             return $this->jsonRpcError($payload, -32003, 'Project access denied.', 403);
         }
@@ -757,42 +728,26 @@ trait McpProjectScopeAuthorization
         return null;
     }
 
-    /**
-     * Object/domain-only controller MCP toggle check (no general ACL re-entry).
-     *
-     * @return array{status:int,body:string}|null
-     */
-    private function mcpControllerToggleError(array $payload, string $module): ?array
+    /** @return list<array{kind:string,value:string}> */
+    private function extractScopeProjectReferences(array $scope): array
     {
-        if ($this->payloadMethod($payload) !== 'tools/call') {
-            return null;
-        }
-        $tool = trim((string) ($payload['params']['name'] ?? ''));
-        $arguments = $payload['params']['arguments'] ?? [];
-        $scope = $this->mcpToolProjectScope($tool, is_array($arguments) ? $arguments : []);
-        if ($scope === null) {
-            return null;
-        }
-        $controllerId = trim((string) ($scope['controller'] ?? ''));
-        if ($controllerId === '') {
-            return null;
-        }
-        $requiredModule = trim((string) ($scope['module'] ?? '')) ?: trim($module);
-        $referenceModule = trim((string) ($scope['project_reference_module'] ?? $requiredModule));
-        $project = null;
+        $projectReferences = [];
         $projectCode = trim((string) ($scope['project'] ?? ''));
         if ($projectCode !== '') {
-            $project = $this->mcpProjectReference('code', $projectCode, $referenceModule);
-        } elseif (($projectId = trim((string) ($scope['project_id'] ?? ''))) !== '') {
-            $project = $this->mcpProjectReference('id', $projectId, $referenceModule);
+            $projectReferences[] = ['kind' => 'code', 'value' => $projectCode];
         }
-        if (! $project instanceof ProjectRepo) {
-            return null;
+        $projectId = trim((string) ($scope['project_id'] ?? ''));
+        if ($projectId !== '') {
+            $projectReferences[] = ['kind' => 'id', 'value' => $projectId];
+        }
+        foreach ((array) ($scope['project_ids'] ?? []) as $value) {
+            $value = trim((string) $value);
+            if ($value !== '') {
+                $projectReferences[] = ['kind' => 'id', 'value' => $value];
+            }
         }
 
-        $scopeTool = trim((string) ($scope['tool'] ?? $tool));
-
-        return $this->mcpControllerToggleErrorForProject($payload, $scopeTool, $controllerId, $project);
+        return array_values(array_unique($projectReferences, SORT_REGULAR));
     }
 
     /** @return array{status:int,body:string}|null */

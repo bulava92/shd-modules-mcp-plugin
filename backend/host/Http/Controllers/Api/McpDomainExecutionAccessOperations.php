@@ -2,80 +2,22 @@
 
 namespace App\Http\Controllers\Api;
 
-use App\Http\Controllers\Controller;
-use App\Models\Api\McpAccessToken;
-use App\Models\Api\McpOauthToken;
-use App\Models\Agents\ProjectControllerModel;
-use App\Models\Crm\CrmActivity;
-use App\Models\Crm\CrmCompany;
-use App\Models\Crm\CrmContact;
-use App\Models\Crm\CrmEntityLink;
-use App\Models\Crm\CrmDeal;
-use App\Models\Crm\CrmLead;
-use App\Models\Crm\CrmNote;
-use App\Models\Crm\CrmReminder;
-use App\Models\Documents\DocumentContract;
 use App\Models\Discussions\DiscussionAttachment;
 use App\Models\Discussions\DiscussionChannel;
 use App\Models\Discussions\DiscussionMessage;
 use App\Models\Discussions\DiscussionTopic;
-use App\Models\Finance\FinanceProject;
-use App\Models\Finance\FinanceAttachment;
-use App\Models\Finance\FinanceDocument;
-use App\Models\Finance\FinancePayment;
-use App\Models\Inventory\InventoryAsset;
-use App\Models\Inventory\InventoryAssetAssignment;
-use App\Models\Inventory\InventoryItem;
-use App\Models\Inventory\InventoryLocation;
-use App\Models\Inventory\InventoryMovement;
-use App\Models\Inventory\InventoryProcurementLine;
-use App\Models\Inventory\InventoryProcurementRequest;
-use App\Models\Inventory\InventoryProcurementShipment;
-use App\Models\Inventory\InventoryReservation;
-use App\Models\Inventory\InventoryStocktake;
-use App\Models\Inventory\InventoryAssetMaintenance;
-use App\Models\Notes\NoteAttachment;
-use App\Models\Notes\NoteCollection;
-use App\Models\Notes\NoteDatabase;
-use App\Models\Notes\NoteDatabaseRecord;
-use App\Models\Notes\NoteDatabaseProperty;
-use App\Models\Notes\NoteDatabaseView;
-use App\Models\Notes\NotePage;
-use App\Models\Notes\NotePageRevision;
-use App\Models\Notes\NotePublicLink;
-use App\Models\Notes\NoteSpace;
-use App\Models\Notes\NoteTemplate;
-use App\Models\Projects\ProjectRepo;
-use App\Models\Proposals\ProposalRequest;
-use App\Models\Scheduling\SchedulingBooking;
-use App\Models\Scheduling\SchedulingBookingLink;
-use App\Models\Tasks\Task;
-use App\Models\Tasks\TaskProject;
 use App\Models\Users\ShdUser;
-use App\Services\Audit\SystemActivityLogService;
 use App\Services\Access\AccessDecisionService;
 use App\Services\Access\CapabilityRegistry;
-use App\Services\AirBase\AirBaseAccessService;
-use App\Services\AirBase\Infrastructure\AirBaseContextResolver;
-use App\Services\AirBase\Runtime\AirBaseCatalogService;
 use App\Services\Crm\CrmAccessService;
 use App\Services\Discussions\DiscussionAccessService;
 use App\Services\Discussions\EmbeddedDiscussionAccessResolver;
 use App\Services\Finance\FinanceAccessService;
-use App\Services\Files\FilesAccessService;
 use App\Services\Inventory\InventoryAccessService;
-use App\Services\Notes\NoteAccessService;
 use App\Services\Proposals\ProposalAccessService;
 use App\Services\Scheduling\SchedulingAccessService;
 use App\Services\Services\ServicesAccessService;
 use App\Services\Organizations\CurrentOrganizationResolver;
-use App\Services\ShortLinks\ShortLinkRegistryService;
-use App\Support\Api\ApiV1Envelope;
-use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Str;
 
 trait McpDomainExecutionAccessOperations
 {
@@ -376,28 +318,14 @@ trait McpDomainExecutionAccessOperations
 
     private function mcpDiscussionSubject(string $tool, array $arguments, array $scope = []): mixed
     {
-        $definitions = [
+        $subject = $this->resolveMcpSubjectByDefinitions([
             ['keys' => ['channel_id', 'channel'], 'model' => DiscussionChannel::class, 'relation' => ''],
             ['keys' => ['topic_id', 'topic'], 'model' => DiscussionTopic::class, 'relation' => 'channel'],
             ['keys' => ['message_id', 'message'], 'model' => DiscussionMessage::class, 'relation' => 'topic.channel'],
             ['keys' => ['attachment_id', 'attachment'], 'model' => DiscussionAttachment::class, 'relation' => 'topic.channel'],
-        ];
-        foreach ($definitions as $definition) {
-            foreach ($definition['keys'] as $key) {
-                $id = (int) ($arguments[$key] ?? 0);
-                if ($id < 1) {
-                    continue;
-                }
-
-                $query = $definition['model']::query();
-                if ((string) $definition['relation'] !== '') {
-                    $query->with((string) $definition['relation']);
-                }
-                $subject = $query->find($id);
-                if ($subject !== null) {
-                    return $subject;
-                }
-            }
+        ], $arguments);
+        if ($subject !== null) {
+            return $subject;
         }
 
         $resource = trim((string) ($scope['resource'] ?? ''));
@@ -408,6 +336,71 @@ trait McpDomainExecutionAccessOperations
         $projectCode = trim((string) ($arguments['project_code'] ?? $arguments['project'] ?? $scope['project'] ?? ''));
 
         return $projectCode !== '' ? $projectCode : null;
+    }
+
+    /** @param list<array{keys:list<string>,model:class-string,relation:string}> $definitions */
+    private function resolveMcpSubjectByDefinitions(array $definitions, array $arguments): mixed
+    {
+        foreach ($definitions as $definition) {
+            foreach ($definition['keys'] as $key) {
+                $id = (int) ($arguments[$key] ?? 0);
+                if ($id < 1) {
+                    continue;
+                }
+
+                $query = $definition['model']::query();
+                if ($definition['relation'] !== '') {
+                    $query->with($definition['relation']);
+                }
+                $subject = $query->find($id);
+                if ($subject !== null) {
+                    return $subject;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /** @return array{status:int,body:string}|null */
+    private function mcpModuleProjectOperationError(
+        array $payload,
+        string $module,
+        string $label,
+        string $serviceClass,
+        callable $operationResolver,
+    ): ?array {
+        if ($this->payloadMethod($payload) !== 'tools/call') {
+            return null;
+        }
+
+        $tool = trim((string) ($payload['params']['name'] ?? ''));
+        $arguments = $payload['params']['arguments'] ?? [];
+        $arguments = is_array($arguments) ? $arguments : [];
+        $operation = $operationResolver($tool, $arguments);
+        if ($operation === null && $this->mcpToolModule($tool, $arguments) !== $module) {
+            return null;
+        }
+        if ($operation === null) {
+            return $this->jsonRpcError($payload, -32003, "MCP {$label} operation is not registered.", 403);
+        }
+
+        $user = $this->validatedMcpUser;
+        if (! $user instanceof ShdUser) {
+            return $this->jsonRpcError($payload, -32001, 'Unable to resolve MCP user.', 401);
+        }
+
+        $scope = $this->mcpToolProjectScope($tool, $arguments);
+        $project = is_array($scope) ? trim((string) ($scope['project'] ?? '')) : '';
+        if (! app($serviceClass)->canOperationForUser(
+            $user,
+            $operation,
+            $project !== '' ? $project : null,
+        )) {
+            return $this->jsonRpcError($payload, -32003, "MCP {$label} operation access denied.", 403);
+        }
+
+        return null;
     }
 
     /** @return array{status:int,body:string}|null */
@@ -547,37 +540,13 @@ trait McpDomainExecutionAccessOperations
     /** @return array{status:int,body:string}|null */
     private function mcpInventoryOperationError(array $payload): ?array
     {
-        if ($this->payloadMethod($payload) !== 'tools/call') {
-            return null;
-        }
-
-        $tool = trim((string) ($payload['params']['name'] ?? ''));
-        $arguments = $payload['params']['arguments'] ?? [];
-        $arguments = is_array($arguments) ? $arguments : [];
-        $operation = $this->mcpInventoryOperation($tool, $arguments);
-        if ($operation === null && $this->mcpToolModule($tool, $arguments) !== 'inventory') {
-            return null;
-        }
-        if ($operation === null) {
-            return $this->jsonRpcError($payload, -32003, 'MCP Inventory operation is not registered.', 403);
-        }
-
-        $user = $this->validatedMcpUser;
-        if (! $user instanceof ShdUser) {
-            return $this->jsonRpcError($payload, -32001, 'Unable to resolve MCP user.', 401);
-        }
-
-        $scope = $this->mcpToolProjectScope($tool, $arguments);
-        $project = is_array($scope) ? trim((string) ($scope['project'] ?? '')) : '';
-        if (! app(InventoryAccessService::class)->canOperationForUser(
-            $user,
-            $operation,
-            $project !== '' ? $project : null,
-        )) {
-            return $this->jsonRpcError($payload, -32003, 'MCP Inventory operation access denied.', 403);
-        }
-
-        return null;
+        return $this->mcpModuleProjectOperationError(
+            $payload,
+            'inventory',
+            'Inventory',
+            InventoryAccessService::class,
+            fn (string $tool, array $arguments): ?string => $this->mcpInventoryOperation($tool, $arguments),
+        );
     }
 
     private function mcpInventoryOperation(string $tool, array $arguments = []): ?string
@@ -691,37 +660,13 @@ trait McpDomainExecutionAccessOperations
     /** @return array{status:int,body:string}|null */
     private function mcpSchedulingOperationError(array $payload): ?array
     {
-        if ($this->payloadMethod($payload) !== 'tools/call') {
-            return null;
-        }
-
-        $tool = trim((string) ($payload['params']['name'] ?? ''));
-        $arguments = $payload['params']['arguments'] ?? [];
-        $arguments = is_array($arguments) ? $arguments : [];
-        $operation = $this->mcpSchedulingOperation($tool);
-        if ($operation === null && $this->mcpToolModule($tool, $arguments) !== 'scheduling') {
-            return null;
-        }
-        if ($operation === null) {
-            return $this->jsonRpcError($payload, -32003, 'MCP Scheduling operation is not registered.', 403);
-        }
-
-        $user = $this->validatedMcpUser;
-        if (! $user instanceof ShdUser) {
-            return $this->jsonRpcError($payload, -32001, 'Unable to resolve MCP user.', 401);
-        }
-
-        $scope = $this->mcpToolProjectScope($tool, $arguments);
-        $project = is_array($scope) ? trim((string) ($scope['project'] ?? '')) : '';
-        if (! app(SchedulingAccessService::class)->canOperationForUser(
-            $user,
-            $operation,
-            $project !== '' ? $project : null,
-        )) {
-            return $this->jsonRpcError($payload, -32003, 'MCP Scheduling operation access denied.', 403);
-        }
-
-        return null;
+        return $this->mcpModuleProjectOperationError(
+            $payload,
+            'scheduling',
+            'Scheduling',
+            SchedulingAccessService::class,
+            fn (string $tool): ?string => $this->mcpSchedulingOperation($tool),
+        );
     }
 
     private function mcpSchedulingOperation(string $tool): ?string
@@ -765,37 +710,13 @@ trait McpDomainExecutionAccessOperations
     /** @return array{status:int,body:string}|null */
     private function mcpProposalOperationError(array $payload): ?array
     {
-        if ($this->payloadMethod($payload) !== 'tools/call') {
-            return null;
-        }
-
-        $tool = trim((string) ($payload['params']['name'] ?? ''));
-        $arguments = $payload['params']['arguments'] ?? [];
-        $arguments = is_array($arguments) ? $arguments : [];
-        $operation = $this->mcpProposalOperation($tool, $arguments);
-        if ($operation === null && $this->mcpToolModule($tool, $arguments) !== 'proposal') {
-            return null;
-        }
-        if ($operation === null) {
-            return $this->jsonRpcError($payload, -32003, 'MCP Proposal operation is not registered.', 403);
-        }
-
-        $user = $this->validatedMcpUser;
-        if (! $user instanceof ShdUser) {
-            return $this->jsonRpcError($payload, -32001, 'Unable to resolve MCP user.', 401);
-        }
-
-        $scope = $this->mcpToolProjectScope($tool, $arguments);
-        $project = is_array($scope) ? trim((string) ($scope['project'] ?? '')) : '';
-        if (! app(ProposalAccessService::class)->canOperationForUser(
-            $user,
-            $operation,
-            $project !== '' ? $project : null,
-        )) {
-            return $this->jsonRpcError($payload, -32003, 'MCP Proposal operation access denied.', 403);
-        }
-
-        return null;
+        return $this->mcpModuleProjectOperationError(
+            $payload,
+            'proposal',
+            'Proposal',
+            ProposalAccessService::class,
+            fn (string $tool, array $arguments): ?string => $this->mcpProposalOperation($tool, $arguments),
+        );
     }
 
     private function mcpProposalOperation(string $tool, array $arguments): ?string

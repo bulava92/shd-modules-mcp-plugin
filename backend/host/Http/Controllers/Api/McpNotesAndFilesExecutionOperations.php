@@ -2,80 +2,19 @@
 
 namespace App\Http\Controllers\Api;
 
-use App\Http\Controllers\Controller;
-use App\Models\Api\McpAccessToken;
-use App\Models\Api\McpOauthToken;
-use App\Models\Agents\ProjectControllerModel;
-use App\Models\Crm\CrmActivity;
-use App\Models\Crm\CrmCompany;
-use App\Models\Crm\CrmContact;
-use App\Models\Crm\CrmEntityLink;
-use App\Models\Crm\CrmDeal;
-use App\Models\Crm\CrmLead;
-use App\Models\Crm\CrmNote;
-use App\Models\Crm\CrmReminder;
-use App\Models\Documents\DocumentContract;
-use App\Models\Discussions\DiscussionAttachment;
-use App\Models\Discussions\DiscussionChannel;
-use App\Models\Discussions\DiscussionMessage;
-use App\Models\Discussions\DiscussionTopic;
-use App\Models\Finance\FinanceProject;
-use App\Models\Finance\FinanceAttachment;
-use App\Models\Finance\FinanceDocument;
-use App\Models\Finance\FinancePayment;
-use App\Models\Inventory\InventoryAsset;
-use App\Models\Inventory\InventoryAssetAssignment;
-use App\Models\Inventory\InventoryItem;
-use App\Models\Inventory\InventoryLocation;
-use App\Models\Inventory\InventoryMovement;
-use App\Models\Inventory\InventoryProcurementLine;
-use App\Models\Inventory\InventoryProcurementRequest;
-use App\Models\Inventory\InventoryProcurementShipment;
-use App\Models\Inventory\InventoryReservation;
-use App\Models\Inventory\InventoryStocktake;
-use App\Models\Inventory\InventoryAssetMaintenance;
 use App\Models\Notes\NoteAttachment;
 use App\Models\Notes\NoteCollection;
 use App\Models\Notes\NoteDatabase;
-use App\Models\Notes\NoteDatabaseRecord;
-use App\Models\Notes\NoteDatabaseProperty;
-use App\Models\Notes\NoteDatabaseView;
 use App\Models\Notes\NotePage;
 use App\Models\Notes\NotePageRevision;
 use App\Models\Notes\NotePublicLink;
 use App\Models\Notes\NoteSpace;
 use App\Models\Notes\NoteTemplate;
-use App\Models\Projects\ProjectRepo;
-use App\Models\Proposals\ProposalRequest;
-use App\Models\Scheduling\SchedulingBooking;
-use App\Models\Scheduling\SchedulingBookingLink;
-use App\Models\Tasks\Task;
-use App\Models\Tasks\TaskProject;
 use App\Models\Transcription\AudioTranscription;
 use App\Models\Users\ShdUser;
-use App\Services\Audit\SystemActivityLogService;
-use App\Services\Access\AccessDecisionService;
-use App\Services\Access\CapabilityRegistry;
-use App\Services\AirBase\AirBaseAccessService;
-use App\Services\AirBase\Infrastructure\AirBaseContextResolver;
-use App\Services\AirBase\Runtime\AirBaseCatalogService;
-use App\Services\Crm\CrmAccessService;
-use App\Services\Discussions\DiscussionAccessService;
-use App\Services\Discussions\EmbeddedDiscussionAccessResolver;
-use App\Services\Finance\FinanceAccessService;
 use App\Services\Files\FilesAccessService;
-use App\Services\Inventory\InventoryAccessService;
 use App\Services\Notes\NoteAccessService;
-use App\Services\Proposals\ProposalAccessService;
-use App\Services\Scheduling\SchedulingAccessService;
-use App\Services\Services\ServicesAccessService;
 use App\Services\Organizations\CurrentOrganizationResolver;
-use App\Services\ShortLinks\ShortLinkRegistryService;
-use App\Support\Api\ApiV1Envelope;
-use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 trait McpNotesAndFilesExecutionOperations
@@ -198,7 +137,7 @@ trait McpNotesAndFilesExecutionOperations
                 ->where('organization_id', (int) $record->organization_id)->find((int) $record->note_space_id);
         }
 
-        $definitions = [
+        $subject = $this->resolveMcpSubjectByDefinitions([
             ['keys' => ['space_id', 'note_space_id', 'space'], 'model' => NoteSpace::class, 'relation' => ''],
             ['keys' => ['page_id', 'source_page_id', 'page'], 'model' => NotePage::class, 'relation' => 'space'],
             ['keys' => ['collection_id', 'collection'], 'model' => NoteCollection::class, 'relation' => 'space'],
@@ -207,23 +146,9 @@ trait McpNotesAndFilesExecutionOperations
             ['keys' => ['template_id', 'template'], 'model' => NoteTemplate::class, 'relation' => 'space'],
             ['keys' => ['attachment_id', 'attachment'], 'model' => NoteAttachment::class, 'relation' => 'page.space'],
             ['keys' => ['link_id', 'link'], 'model' => NotePublicLink::class, 'relation' => 'space'],
-        ];
-        foreach ($definitions as $definition) {
-            foreach ($definition['keys'] as $key) {
-                $id = (int) ($arguments[$key] ?? 0);
-                if ($id < 1) {
-                    continue;
-                }
-
-                $query = $definition['model']::query();
-                if ((string) $definition['relation'] !== '') {
-                    $query->with((string) $definition['relation']);
-                }
-                $subject = $query->find($id);
-                if ($subject !== null) {
-                    return $subject;
-                }
-            }
+        ], $arguments);
+        if ($subject !== null) {
+            return $subject;
         }
 
         $resource = trim((string) ($scope['resource'] ?? ''));

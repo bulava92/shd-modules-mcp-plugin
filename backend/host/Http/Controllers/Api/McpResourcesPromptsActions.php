@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers\Api;
 
-use App\Http\Controllers\Controller;
 use App\Mcp\McpEndpoints;
 use App\Models\Api\McpAccessToken;
 use App\Models\Api\McpOauthToken;

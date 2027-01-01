@@ -4,32 +4,15 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Http\Middleware\LaravelMcpHttp;
-use App\Mcp\Catalog\OrganizationMcpAccess;
-use App\Models\Agents\ProjectControllerModel;
 use App\Models\Api\McpAccessToken;
 use App\Models\Api\McpOauthToken;
 use App\Models\Organizations\Organization;
-use App\Models\Projects\ProjectRepo;
 use App\Models\Users\ShdUser;
-use App\Services\Access\AccessDecisionService;
-use App\Services\Access\CapabilityRegistry;
-use App\Services\AirBase\AirBaseAccessService;
-use App\Services\ControllerModules\ControllerSourceAccessService;
-use App\Services\Crm\CrmAccessService;
-use App\Services\Discussions\DiscussionAccessService;
-use App\Services\Files\FilesAccessService;
-use App\Services\Finance\FinanceAccessService;
-use App\Services\Inventory\InventoryAccessService;
-use App\Services\Notes\NoteAccessService;
 use App\Services\Organizations\CurrentOrganizationResolver;
 use App\Services\Organizations\OrganizationModuleAccess;
-use App\Services\Access\ProjectEditMcpAccessService;
 use App\Services\Mcp\PreviewFixtureSmokePolicy;
 use App\Services\Mcp\PreviewFixtureSmokeRuntime;
 use App\Services\Auth\TwoFactorService;
-use App\Services\Proposals\ProposalAccessService;
-use App\Services\Scheduling\SchedulingAccessService;
-use App\Services\Services\ServicesAccessService;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Closure;
 use Illuminate\Http\Request;
@@ -705,41 +688,10 @@ class McpHttpController extends Controller
      */
     public function validateNativeToolObjectDomain(Request $request, string $tool, array $arguments, bool $resourceRead = false): ?\Laravel\Mcp\Response
     {
-        $user = $request->user();
-        $scope = $request->attributes->get('mcp_oauth_scope');
-        $this->validatedOauthScope = is_string($scope) ? $scope : null;
-        $this->validatedMcpUser = $user instanceof ShdUser ? $user : null;
-        if (! $user instanceof ShdUser) {
-            return \Laravel\Mcp\Response::error('Unable to resolve MCP user.');
-        }
-
-        $payload = $this->mcpAuthorizationPayload([
-            'jsonrpc' => '2.0',
-            'id' => 'native-tool-domain-validation',
-            'method' => 'tools/call',
-            'params' => [
-                'name' => $tool,
-                'arguments' => $arguments,
-            ],
-        ]);
-        if ($payload === null) {
-            return \Laravel\Mcp\Response::error('[invalid_arguments] MCP arguments are invalid.');
-        }
-
-        $module = trim((string) $request->attributes->get('mcp_module', ''));
-        $error = $this->mcpNativeToolObjectDomainError($payload, $module);
-        if ($error === null) {
-            return null;
-        }
-
-        if ($resourceRead && in_array($error['status'] ?? null, [403, 404, 422], true)) {
-            throw \App\Mcp\Catalog\McpSelectorException::withMessages(['uri' => 'Resource not found.']);
-        }
-
-        return $this->nativeToolAuthorizationFailureResponse($error, $tool);
+        return $this->authorizeNativeOperation($request, $tool, $arguments, $resourceRead, true);
     }
 
-    private function authorizeNativeOperation(Request $request, string $tool, array $arguments, bool $resourceRead): ?\Laravel\Mcp\Response
+    private function authorizeNativeOperation(Request $request, string $tool, array $arguments, bool $resourceRead, bool $objectDomainOnly = false): ?\Laravel\Mcp\Response
     {
         $user = $request->user();
         $scope = $request->attributes->get('mcp_oauth_scope');
@@ -751,7 +703,7 @@ class McpHttpController extends Controller
 
         $payload = $this->mcpAuthorizationPayload([
             'jsonrpc' => '2.0',
-            'id' => 'native-tool-authorization',
+            'id' => $objectDomainOnly ? 'native-tool-domain-validation' : 'native-tool-authorization',
             'method' => 'tools/call',
             'params' => [
                 'name' => $tool,
@@ -761,8 +713,11 @@ class McpHttpController extends Controller
         if ($payload === null) {
             return \Laravel\Mcp\Response::error('[invalid_arguments] MCP arguments are invalid.');
         }
+
         $module = trim((string) $request->attributes->get('mcp_module', ''));
-        $error = $this->mcpNativeOperationError($payload, $module);
+        $error = $objectDomainOnly
+            ? $this->mcpNativeToolObjectDomainError($payload, $module)
+            : $this->mcpNativeOperationError($payload, $module);
         if ($error === null) {
             return null;
         }
