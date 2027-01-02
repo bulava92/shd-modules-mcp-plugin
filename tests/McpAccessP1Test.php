@@ -106,7 +106,7 @@ final class McpAccessP1Test extends TestCase
         };
         $this->app->instance(AccessTokenLifecycleAdapter::class, $adapter);
         $log = Mockery::mock(SystemActivityLogService::class);
-        $log->shouldReceive('log')->once()->andReturn(true);
+        $log->shouldReceive('log')->once()->with('mcp_oauth_connection.revoke', Mockery::on(static fn (array $payload): bool => ($payload['organization_id'] ?? null) === 7 && ($payload['meta']['source'] ?? null) === 'mcp_access' && ($payload['meta']['token_count'] ?? null) === 1 && ($payload['meta']['consumed_codes'] ?? null) === 0))->andReturn(true);
         $this->app->instance(SystemActivityLogService::class, $log);
         $ctrl = app(McpAccessController::class);
         $key = McpOauthToken::connectionKey('Client', $resource);
@@ -137,7 +137,7 @@ final class McpAccessP1Test extends TestCase
         };
         $this->app->instance(AccessTokenLifecycleAdapter::class, $adapter);
         $log = Mockery::mock(SystemActivityLogService::class);
-        $log->shouldReceive('log')->once()->andReturn(true);
+        $log->shouldReceive('log')->once()->with('mcp_token.create', Mockery::on(static fn (array $payload): bool => ($payload['organization_id'] ?? null) === 7 && ($payload['meta']['source'] ?? null) === 'mcp_access' && ($payload['meta']['token_id'] ?? null) === 'tok_mcp_7'))->andReturn(true);
         $this->app->instance(SystemActivityLogService::class, $log);
         $ctrl = app(McpAccessController::class);
         $req = $this->request('POST', ['name' => 'fixture', 'idempotency_key' => 'attempt-1']);

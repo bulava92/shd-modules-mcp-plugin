@@ -273,7 +273,13 @@ class McpAccessController extends Controller
         $plain = is_string($result['plain_secret'] ?? null) ? $result['plain_secret'] : '';
         $replayed = ($result['replayed'] ?? false) === true;
         if (! $replayed) {
-            $this->activity()->log('mcp_token.create', ['target_type' => 'user', 'target_id' => (string) $user->id, 'target_label' => (string) $user->username, 'meta' => ['source' => 'mcp_access', 'token_id' => $item['id'], 'token_name' => $name]]);
+            $this->activity()->log('mcp_token.create', [
+                'organization_id' => (int) $organization->getKey(),
+                'target_type' => 'user',
+                'target_id' => (string) $user->id,
+                'target_label' => (string) $user->username,
+                'meta' => ['source' => 'mcp_access', 'token_id' => $item['id'], 'token_name' => $name],
+            ]);
         }
 
         return response()->json([
@@ -302,7 +308,13 @@ class McpAccessController extends Controller
             return $this->accessErrorResponse($e);
         }
         $item = $this->formatAccessTokenView(is_array($resp['token'] ?? null) ? $resp['token'] : []);
-        $this->activity()->log('mcp_token.revoke', ['target_type' => 'user', 'target_id' => (string) $user->id, 'target_label' => (string) $user->username, 'meta' => ['source' => 'mcp_access', 'token_id' => $item['id'], 'token_name' => (string) $item['name']]]);
+        $this->activity()->log('mcp_token.revoke', [
+            'organization_id' => (int) $organization->getKey(),
+            'target_type' => 'user',
+            'target_id' => (string) $user->id,
+            'target_label' => (string) $user->username,
+            'meta' => ['source' => 'mcp_access', 'token_id' => $item['id'], 'token_name' => (string) $item['name']],
+        ]);
 
         return response()->json(['success' => true, 'message' => tr('Mcp_Token_Revoked'), 'item' => $item])->header('Cache-Control', 'no-store');
     }
@@ -340,10 +352,11 @@ class McpAccessController extends Controller
                 ->header('Cache-Control', 'no-store');
         }
         $this->activity()->log('mcp_oauth_connection.revoke', [
+            'organization_id' => (int) $organization->getKey(),
             'target_type' => 'user',
             'target_id' => (string) $user->id,
             'target_label' => (string) $user->username,
-            'meta' => ['source' => 'profile', 'connection_key' => $connection, 'client_id' => $clientId, 'token_count' => $revokedCount],
+            'meta' => ['source' => 'mcp_access', 'connection_key' => $connection, 'client_id' => $clientId, 'token_count' => $revokedCount, 'consumed_codes' => $resp['consumed_codes']],
         ]);
 
         return response()->json(['success' => true, 'message' => tr('Profile_McpOauth_Revoked'), ...$counts])->header('Cache-Control', 'no-store');
@@ -373,10 +386,11 @@ class McpAccessController extends Controller
         }
         $item = $this->formatAccessTokenView(is_array($resp['token'] ?? null) ? $resp['token'] : []);
         $this->activity()->log('mcp_token.rename', [
+            'organization_id' => (int) $organization->getKey(),
             'target_type' => 'user',
             'target_id' => (string) $user->id,
             'target_label' => (string) $user->username,
-            'meta' => ['source' => 'profile', 'token_id' => $item['id'], 'token_name' => $name],
+            'meta' => ['source' => 'mcp_access', 'token_id' => $item['id'], 'token_name' => $name],
         ]);
 
         return response()->json(['success' => true, 'message' => tr('Mcp_Token_Updated'), 'item' => $item])->header('Cache-Control', 'no-store');
